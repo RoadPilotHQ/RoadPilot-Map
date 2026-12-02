@@ -8,8 +8,9 @@ use roadpilot_map_formats::ppd::{PrefabDescriptor, parse_ppd};
 use roadpilot_map_formats::sii::SiiUnit;
 use roadpilot_map_formats::{BaseSector, ItemData, Token};
 use roadpilot_map_model::{
-    NodeId, PrefabCurve, PrefabDefinition, PrefabDefinitionNode, PrefabError, PrefabId,
-    PrefabInstance, PrefabNetwork, PrefabResolution, PrefabSemaphore, RoadNetwork, RuleRef,
+    NodeId, PrefabCurve, PrefabCurveShape, PrefabDefinition, PrefabDefinitionNode, PrefabError,
+    PrefabId, PrefabInstance, PrefabNetwork, PrefabResolution, PrefabSemaphore, RoadNetwork,
+    RuleRef,
 };
 
 use crate::lanes::DefinitionsError;
@@ -92,6 +93,13 @@ fn definition(model: &str, d: &PrefabDescriptor, defs: &PrefabDefinitions) -> Pr
             .curves
             .iter()
             .map(|c| PrefabCurve {
+                shape: PrefabCurveShape {
+                    start: c.start,
+                    end: c.end,
+                    start_rotation: c.start_rotation,
+                    end_rotation: c.end_rotation,
+                    length: c.length,
+                },
                 next: c.next.clone(),
                 prev: c.prev.clone(),
                 traffic_rule: c.traffic_rule.map(|t| {

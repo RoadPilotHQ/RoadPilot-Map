@@ -52,9 +52,29 @@ pub struct PrefabDefinitionNode {
     pub output_slots: [Option<u16>; PREFAB_LANE_SLOTS],
 }
 
+/// The stored shape values of a prefab navigation curve, exactly as the
+/// descriptor holds them, in the **local frame of the descriptor**. They are
+/// not placed in the world, and the curve between the two ends is not
+/// modelled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrefabCurveShape {
+    /// Local start position.
+    pub start: [f32; 3],
+    /// Local end position.
+    pub end: [f32; 3],
+    /// Rotation at the start: four floats in stored order. The component
+    /// order is not confirmed for prefab curves.
+    pub start_rotation: [f32; 4],
+    /// Rotation at the end, as `start_rotation`.
+    pub end_rotation: [f32; 4],
+    /// Stored length of the curve.
+    pub length: f32,
+}
+
 /// A navigation curve of a prefab definition.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PrefabCurve {
+    pub shape: PrefabCurveShape,
     pub next: Vec<u16>,
     pub prev: Vec<u16>,
     pub traffic_rule: Option<RuleRef>,
@@ -410,6 +430,11 @@ impl PrefabNetwork {
     #[must_use]
     pub fn definition(&self, model: &str) -> Option<&PrefabDefinition> {
         self.definitions.get(model)
+    }
+
+    /// All definitions, ordered by model name.
+    pub fn definitions(&self) -> impl Iterator<Item = &PrefabDefinition> {
+        self.definitions.values()
     }
 
     /// Number of definitions.

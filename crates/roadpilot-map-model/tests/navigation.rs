@@ -3,10 +3,10 @@
 use roadpilot_map_model::{
     ConnectionStatus, EdgeId, EdgeOrigin, EdgeOriginKind, GraphIssueKind, Lane, LaneConfig, LaneId,
     LaneNetwork, LaneType, NavNode, NavigationError, NavigationGraph, NavigationGraphBuilder, Node,
-    NodeId, NodeLink, OffsetsState, PREFAB_LANE_SLOTS, Position, PrefabCurve, PrefabDefinition,
-    PrefabDefinitionNode, PrefabId, PrefabInstance, PrefabNetwork, PrefabResolution, PrefabSlotRef,
-    Road, RoadId, RoadLanes, RoadNetwork, RoadSide, Rotation, RouteConfirmation, RouteError,
-    RoutingMode, RuleRef, TrafficSide, TrafficSideState,
+    NodeId, NodeLink, OffsetsState, PREFAB_LANE_SLOTS, Position, PrefabCurve, PrefabCurveShape,
+    PrefabDefinition, PrefabDefinitionNode, PrefabId, PrefabInstance, PrefabNetwork,
+    PrefabResolution, PrefabSlotRef, Road, RoadId, RoadLanes, RoadNetwork, RoadSide, Rotation,
+    RouteConfirmation, RouteError, RoutingMode, RuleRef, TrafficSide, TrafficSideState,
 };
 
 use ConnectionStatus::{Candidate, Confirmed, Forbidden, Unknown};
@@ -427,6 +427,13 @@ fn slots(curve: Option<u16>) -> [Option<u16>; PREFAB_LANE_SLOTS] {
 /// 2 -> 3 from node 1 to node 0.
 fn through_definition() -> PrefabDefinition {
     let curve = |next: Vec<u16>, prev: Vec<u16>, rule: Option<RuleRef>| PrefabCurve {
+        shape: PrefabCurveShape {
+            start: [0.0; 3],
+            end: [0.0; 3],
+            start_rotation: [1.0, 0.0, 0.0, 0.0],
+            end_rotation: [1.0, 0.0, 0.0, 0.0],
+            length: 0.0,
+        },
         next,
         prev,
         traffic_rule: rule,

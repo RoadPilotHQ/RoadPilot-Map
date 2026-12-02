@@ -38,11 +38,13 @@ pub use read::{GeometryData, MAX_CURVE_EXTENT, ReadError, read_geometry};
 pub use records::{
     ArmLinkRecord, ArmRecord, ConnectionRecord, ConnectionStatus, CurveRecord, JunctionRecord,
     LaneDirectionRecord, LaneRecord, LaneRef, LanesRecord, LinkRecord, MovementRecord, NodeRecord,
-    RoadRecord, Side, TrafficSideRecord, lane_id,
+    PrefabCurveRecord, PrefabModelRecord, RoadRecord, Side, TrafficSideRecord, lane_id,
 };
-pub use roadpilot_map_model::Quality;
+pub use roadpilot_map_model::{PrefabCurveShape, Quality};
 pub use spatial::{Candidate, MAX_CELLS_PER_BOX, SpatialError, SpatialIndex};
-pub use write::{GeometryCounts, WriteError, WrittenFile, write_geometry};
+pub use write::{
+    GeometryCounts, WriteError, WrittenFile, write_geometry, write_geometry_with_prefab_models,
+};
 
 /// The value of the `format` field of `manifest.json`.
 pub const FORMAT_NAME: &str = "roadpilot-map-package";
@@ -56,7 +58,7 @@ pub const SCHEMA_MAJOR: u32 = 1;
 
 /// The schema minor version this version writes. A reader accepts any minor
 /// version of its major version.
-pub const SCHEMA_MINOR: u32 = 0;
+pub const SCHEMA_MINOR: u32 = 1;
 
 /// Positions are integers in 1/256 world units.
 pub const POSITION_SCALE: u32 = 256;

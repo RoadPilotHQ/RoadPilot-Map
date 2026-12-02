@@ -11,8 +11,8 @@ use std::cell::Cell;
 use roadpilot_map::formats::parse_base;
 use roadpilot_map::formats::sii::parse_sii;
 use roadpilot_map::model::{
-    ArmLink, MovementStatus, PrefabId, PrefabNetwork, PrefabResolution, RoadId, RoadNetwork,
-    RoadSide, RuleRef,
+    ArmLink, MovementStatus, PrefabCurveShape, PrefabId, PrefabNetwork, PrefabResolution, RoadId,
+    RoadNetwork, RoadSide, RuleRef,
 };
 use roadpilot_map::{
     DefinitionsError, LaneDefinitions, PrefabDefinitions, build_lane_network, build_prefab_network,
@@ -100,6 +100,12 @@ fn sector(prefab_nodes: &[u64], origin: u8, node_z: &[(u64, i32)]) -> Vec<u8> {
 
 const NODES: [(u64, i32); 4] = [(11, 10), (1, 0), (2, -20), (21, -30)];
 
+/// The `k`th shape value (start, end, both rotations, length) of a curve.
+/// Deliberately not related to each other or to the nodes.
+fn shape_value(curve: usize, k: usize) -> f32 {
+    (curve * 100 + k) as f32 + 0.1
+}
+
 /// A descriptor with nodes at z = 0 and z = -20 (see the module docs).
 fn descriptor() -> Vec<u8> {
     let sizes = [104usize, 132, 52, 84, 36, 12, 12, 8, 48, 48, 16, 188];
@@ -136,8 +142,15 @@ fn descriptor() -> Vec<u8> {
         out.extend(r);
     }
     // Curve 0 -> 1 carries rule `r`; curve 2 stands alone.
-    for (next, prev, rule) in [(1i32, -1i32, token("r")), (-1, 0, 0), (-1, -1, 0)] {
+    for (index, (next, prev, rule)) in [(1i32, -1i32, token("r")), (-1, 0, 0), (-1, -1, 0)]
+        .into_iter()
+        .enumerate()
+    {
         let mut r = vec![0u8; 132];
+        // Distinct shape values per curve and field (offsets 16 to 72).
+        for k in 0..15 {
+            put(&mut r, 16 + 4 * k, shape_value(index, k).to_le_bytes());
+        }
         for k in 0..8 {
             put(&mut r, 76 + 4 * k, (-1i32).to_le_bytes());
         }
@@ -209,6 +222,29 @@ fn builds_a_resolved_prefab_with_arms_and_movements() {
         [RuleRef::Resolved("traffic_rule.r".to_owned())]
     );
     assert!(movements[1].traffic_rules.is_empty());
+}
+
+#[test]
+fn curve_shapes_are_kept_as_stored_whatever_the_placement() {
+    // The same descriptor placed with two different node mappings.
+    for (nodes, origin) in [([1, 2], 0), ([2, 1], 1)] {
+        let (_, prefabs) = build(&sector(&nodes, origin, &NODES), Some(descriptor()));
+        let curves = &prefabs.definition("prefab.x").expect("definition").curves;
+        assert_eq!(curves.len(), 3);
+        for (i, c) in curves.iter().enumerate() {
+            let v = |k| shape_value(i, k);
+            assert_eq!(
+                c.shape,
+                PrefabCurveShape {
+                    start: [v(0), v(1), v(2)],
+                    end: [v(3), v(4), v(5)],
+                    start_rotation: [v(6), v(7), v(8), v(9)],
+                    end_rotation: [v(10), v(11), v(12), v(13)],
+                    length: v(14),
+                }
+            );
+        }
+    }
 }
 
 #[test]

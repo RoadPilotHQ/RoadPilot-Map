@@ -85,9 +85,9 @@ pub use network::{
 };
 pub use prefabs::{
     ArmIssue, ArmLink, LaneMovement, MovementStatus, PREFAB_LANE_SLOTS, PrefabArm, PrefabCurve,
-    PrefabDefinition, PrefabDefinitionNode, PrefabError, PrefabId, PrefabInstance,
-    PrefabLaneMovements, PrefabMovement, PrefabNetwork, PrefabResolution, PrefabSemaphore, RuleRef,
-    SlotDirection,
+    PrefabCurveShape, PrefabDefinition, PrefabDefinitionNode, PrefabError, PrefabId,
+    PrefabInstance, PrefabLaneMovements, PrefabMovement, PrefabNetwork, PrefabResolution,
+    PrefabSemaphore, RuleRef, SlotDirection,
 };
 pub use quality::Quality;
 pub use routing::{Route, RouteConfirmation, RouteCost, RouteError, RouteStep, RoutingMode};

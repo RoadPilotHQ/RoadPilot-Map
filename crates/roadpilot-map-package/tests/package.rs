@@ -230,7 +230,7 @@ fn rejects_unsupported_major_versions_and_accepts_newer_minors() {
     let t = text(&fixture());
     let v2 = t.replacen("\"major\":1", "\"major\":2", 1);
     assert_eq!(read(&v2), Err(ReadError::UnsupportedVersion { major: 2 }));
-    let minor = t.replacen("\"minor\":0", "\"minor\":7", 1);
+    let minor = t.replacen("\"minor\":1", "\"minor\":7", 1);
     assert_eq!(read(&minor).expect("valid").schema_minor, 7);
 }
 
@@ -611,4 +611,147 @@ fn manifest_tolerance_is_checked_against_the_roads() {
         Err(PackageError::Geometry(_))
     ));
     std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+// ---------------------------------------------------------------- prefab curves
+
+fn prefab_models() -> Vec<PrefabModelRecord> {
+    let curve = |x: f32, next: Vec<u16>, prev: Vec<u16>| PrefabCurveRecord {
+        shape: Some(PrefabCurveShape {
+            // Values that only survive an exact round trip.
+            start: [x, 0.1, -123_456.78],
+            end: [f32::MIN_POSITIVE, f32::MAX, -f32::EPSILON],
+            // Not a unit quaternion: the values are passed through.
+            start_rotation: [0.5, -0.5, 0.25, 2.0],
+            end_rotation: [1.0, 0.0, 0.0, 0.0],
+            length: 33.333_332,
+        }),
+        next,
+        prev,
+    };
+    vec![
+        PrefabModelRecord {
+            model: "prefab.empty".to_owned(),
+            curves: vec![],
+        },
+        PrefabModelRecord {
+            model: "prefab.x".to_owned(),
+            curves: vec![
+                curve(1.0, vec![1], vec![]),
+                curve(2.0, vec![], vec![0]),
+                PrefabCurveRecord {
+                    shape: None,
+                    next: vec![],
+                    prev: vec![],
+                },
+            ],
+        },
+    ]
+}
+
+fn text_with_prefab_models(f: &Fixture, models: &[PrefabModelRecord]) -> String {
+    let mut out = Vec::new();
+    let counts = GeometryCounts {
+        nodes: f.nodes.len() as u64,
+        roads: f.roads.len() as u64,
+        junctions: f.junctions.len() as u64,
+        connections: f.connections.len() as u64,
+    };
+    write_geometry_with_prefab_models(
+        &mut out,
+        counts,
+        f.nodes.clone(),
+        f.roads.clone(),
+        f.junctions.clone(),
+        f.connections.clone(),
+        models,
+    )
+    .expect("writes");
+    String::from_utf8(out).expect("utf-8")
+}
+
+#[test]
+fn prefab_curves_round_trip_exactly_and_deterministically() {
+    let (f, models) = (fixture(), prefab_models());
+    let t = text_with_prefab_models(&f, &models);
+    assert_eq!(t, text_with_prefab_models(&f, &models));
+    let data = read(&t).expect("valid");
+    assert_eq!(data.prefab_models, models);
+    assert_eq!(data.ignored_records, 0);
+    assert!(t.contains("\"frame\":\"prefab_local\""));
+    assert!(t.contains("\"unavailable\":\"non_finite_value\""));
+}
+
+#[test]
+fn prefab_curves_only_add_to_the_file() {
+    let f = fixture();
+    let without = text(&f);
+    let with = text_with_prefab_models(&f, &prefab_models());
+    // No prefab models: nothing about them is written.
+    assert!(!without.contains("prefab_model"));
+    assert_eq!(text_with_prefab_models(&f, &[]), without);
+    // Otherwise only the two counts and the new lines differ.
+    let stripped: Vec<String> = with
+        .lines()
+        .filter(|l| !l.starts_with("{\"t\":\"prefab_model\""))
+        .map(|l| l.replace(",\"prefab_models\":2", ""))
+        .collect();
+    assert_eq!(stripped, without.lines().collect::<Vec<_>>());
+    assert_eq!(with.lines().count(), without.lines().count() + 2);
+}
+
+#[test]
+fn files_without_prefab_curves_still_read() {
+    let old = text(&fixture()).replacen("\"minor\":1", "\"minor\":0", 1);
+    let data = read(&old).expect("valid");
+    assert_eq!(data.schema_minor, 0);
+    assert!(data.prefab_models.is_empty());
+}
+
+#[test]
+fn rejects_invalid_prefab_models() {
+    let f = fixture();
+    let t = text_with_prefab_models(&f, &prefab_models());
+    let changed = |from: &str, to: &str| {
+        let bad = t.replacen(from, to, 1);
+        assert_ne!(bad, t, "{from} not found");
+        error_message(&bad)
+    };
+    assert!(changed("\"next\":[1]", "\"next\":[9]").contains("does not exist"));
+    assert!(changed("\"prefab_local\"", "\"world\"").contains("frame"));
+    assert!(
+        changed("\"end_rotation\":[1,0,0,0]", "\"end_rotation\":[1,0,0]").contains("4 numbers")
+    );
+    assert!(changed("\"length\":", "\"len\":").contains("length"));
+    assert!(changed("prefab.empty", "prefab.z").contains("ascending"));
+    assert!(changed(",\"prefab_models\":2}}", "}}").contains("prefab_models"));
+
+    // A connection cannot follow a prefab model.
+    let mut lines: Vec<&str> = t.lines().collect();
+    let n = lines.len();
+    lines.swap(n - 4, n - 3);
+    assert!(error_message(&(lines.join("\n") + "\n")).contains("connection"));
+}
+
+#[test]
+fn writer_refuses_non_finite_prefab_values() {
+    let f = fixture();
+    let mut models = prefab_models();
+    models[1].curves[0].shape.as_mut().expect("shape").length = f32::NAN;
+    let counts = GeometryCounts {
+        nodes: f.nodes.len() as u64,
+        roads: f.roads.len() as u64,
+        junctions: f.junctions.len() as u64,
+        connections: f.connections.len() as u64,
+    };
+    let result = write_geometry_with_prefab_models(
+        &mut Vec::new(),
+        counts,
+        f.nodes.clone(),
+        f.roads.clone(),
+        f.junctions.clone(),
+        f.connections.clone(),
+        &models,
+    );
+    assert!(matches!(result, Err(WriteError::Invalid(_))));
 }

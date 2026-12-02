@@ -26,10 +26,19 @@ This document tracks unresolved technical and legal questions. When a question i
 |---|---|---|---|
 | L1 | Do the SCS Software EULA and modding policy allow a third-party tool to read and extract map data from a user's local installation? | The whole processing model depends on this. | Legal review of the EULA and SCS modding policy. |
 | L2 | Does derived data (lane geometry, network) count as an "extracted map dataset" under the no-redistribution rule? May users share their generated packages? | Decides whether packages may ever leave the user's machine. | Legal review. Until resolved, packages are treated as non-shareable. |
-| L3 | Under which licenses are existing community documentation and tools for SCS formats published, and may they be used as references or dependencies? | Using them could impose license obligations. | Check each source's license before using it, and record the result. Recorded so far: ts-map (dariowouters/ts-map) is MIT and was used as a reference for the sector format and for the header and node record of prefab descriptors (no code copied); TruckLib (sk-zk/TruckLib) is GPL-2.0 and was not consulted. See [SCS sector format](formats/scs-sector-format.md). |
+| L3 | Under which licenses are existing community documentation and tools for SCS formats published, and may they be used as references or dependencies? | Using them could impose license obligations. | Check each source's license before using it, and record the result. Recorded so far: ts-map (dariowouters/ts-map) is MIT and was used as a reference for the sector format and for the header and node record of prefab descriptors (no code copied); TruckLib (sk-zk/TruckLib) is GPL-2.0 and was not consulted when the formats were established. TruckLib and ETS2LA source was read in December 2026, see [provenance](#provenance-trucklib-and-ets2la-source). See [SCS sector format](formats/scs-sector-format.md). |
 | L4 | Which final software license should RoadPilot-Map use? | Needed before publishing crates or accepting outside contributions. | Decide after L1-L3, then record in a dedicated ADR. |
 | L5 | Which dependency licenses are acceptable while the final license is undecided? | Some licenses could restrict the later choice. | Define a `cargo-deny` allow list in Phase 0 and revisit after L4. |
 | L6 | How should the SCS trademarks (ATS, ETS2) be referenced in documentation and the CLI? | Avoid implying an official relationship. | Follow SCS guidelines; keep the existing trademark notice. |
+
+### Provenance: TruckLib and ETS2LA source
+
+Recorded for L3, December 2026. This is a record of facts, not a legal assessment; that is still open.
+
+- A feasibility audit read source code of ETS2LA (GPL-3.0) and parts of TruckLib.
+- An offline differential check on one local ATS installation then read source code of TruckLib 0.5.4 and its sub-libraries (GPL v2) and ran the published packages in a temporary tool outside this repository. It compared parser output: nodes, roads, prefabs and the prefab descriptor nodes and curves agreed. The only differences were position values that TruckLib holds with less precision.
+- The prefab curve export of map package schema 1.1 was written afterwards **with knowledge of that source**; it is not a clean-room implementation. It passes through fields that this project's parser already read, with the layout established earlier from the data. No TruckLib or ETS2LA code, implementation logic or dependency was copied or added.
+- Names or interpretations that TruckLib gives to fields this project has not established (for example the curve field at offset 116, PJ1) were **not** adopted. Before using any of them, review this record and L3.
 
 ## Resolved
 

@@ -12,9 +12,9 @@ use roadpilot_map::export::{
 use roadpilot_map::model::{
     ConnectionStatus, EdgeOrigin, EdgeOriginKind, Lane, LaneConfig, LaneId, LaneNetwork, LaneType,
     NavNode, NavigationGraph, NavigationGraphBuilder, Node, NodeId, NodeLink, OffsetsState,
-    PREFAB_LANE_SLOTS, Position, PrefabCurve, PrefabDefinition, PrefabDefinitionNode, PrefabId,
-    PrefabInstance, PrefabNetwork, PrefabResolution, Road, RoadId, RoadLanes, RoadNetwork,
-    RoadSide, Rotation, RuleRef, TrafficSide, TrafficSideState,
+    PREFAB_LANE_SLOTS, Position, PrefabCurve, PrefabCurveShape, PrefabDefinition,
+    PrefabDefinitionNode, PrefabId, PrefabInstance, PrefabNetwork, PrefabResolution, Road, RoadId,
+    RoadLanes, RoadNetwork, RoadSide, Rotation, RuleRef, TrafficSide, TrafficSideState,
 };
 
 // ---- Fixtures ----
@@ -55,6 +55,13 @@ fn slots(curve: Option<u16>) -> [Option<u16>; PREFAB_LANE_SLOTS] {
 /// Curves 0 -> 1 lead from node 0 to node 1 (with a rule), 2 -> 3 back.
 fn definition() -> PrefabDefinition {
     let curve = |next: Vec<u16>, prev: Vec<u16>, rule: Option<RuleRef>| PrefabCurve {
+        shape: PrefabCurveShape {
+            start: [0.0; 3],
+            end: [0.0; 3],
+            start_rotation: [1.0, 0.0, 0.0, 0.0],
+            end_rotation: [1.0, 0.0, 0.0, 0.0],
+            length: 0.0,
+        },
         next,
         prev,
         traffic_rule: rule,

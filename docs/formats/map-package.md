@@ -1,6 +1,6 @@
 # Map package (schema 1)
 
-Status: **implemented** (Phase 1, Step 8) in `crates/roadpilot-map-package` (format, writer, validating reader, spatial index), `crates/roadpilot-map-geometry` (road curve and evidence levels) and `crates/roadpilot-map` (`write_package`, `check_package`). CLI commands: `build-package` and `check-package`. Decision record: [ADR 0002](../adr/0002-map-package-format-and-versioning.md).
+Status: **implemented** (Phase 1, Step 8; schema 1.1 adds [prefab curve geometry](#prefab-model-t--prefab_model)) in `crates/roadpilot-map-package` (format, writer, validating reader, spatial index), `crates/roadpilot-map-geometry` (road curve and evidence levels) and `crates/roadpilot-map` (`write_package`, `check_package`). CLI commands: `build-package` and `check-package`. Decision record: [ADR 0002](../adr/0002-map-package-format-and-versioning.md).
 
 This document is the specification. A program in any language can read a package without any RoadPilot-Map code. The package is the data boundary between RoadPilot-Map and RoadPilot (map display, map matching, route planning).
 
@@ -89,13 +89,15 @@ A consumer decides compatibility with `schema_version.major` alone. `content_rev
 
 ## Geometry file (`geometry.jsonl`)
 
-Every line is a JSON object with a field `t` that names its type. Order: header, nodes, roads, junctions, connections, footer. Records of an unknown type and unknown fields are ignored by readers of the same major version. A reader that finds a known record type out of order rejects the file.
+Every line is a JSON object with a field `t` that names its type. Order: header, nodes, roads, junctions, connections, prefab models, footer. Records of an unknown type and unknown fields are ignored by readers of the same major version. A reader that finds a known record type out of order rejects the file.
 
 All UIDs are lower-case hexadecimal strings without prefix (see [Identifiers](#identifiers)).
 
 ### Header
 
-`{"t":"header","format":"roadpilot-map-geometry","schema_version":{"major":1,"minor":0},"counts":{"nodes":N,"roads":N,"junctions":N,"connections":N}}`
+`{"t":"header","format":"roadpilot-map-geometry","schema_version":{"major":1,"minor":1},"counts":{"nodes":N,"roads":N,"junctions":N,"connections":N,"prefab_models":N}}`
+
+`prefab_models` is optional (schema 1.1). It is absent if the file has no `prefab_model` record. The manifest's `counts` object does not name it.
 
 ### Node (`t = "node"`)
 
@@ -176,9 +178,43 @@ Joins of two roads at a shared node (`kind` `road_road`), ascending by `(from, t
 
 No road-to-road connection is `confirmed` in schema 1.0: the data stores no lane-to-lane connection between roads (LM6). `forbidden` and `confirmed` are valid values of the format.
 
+### Prefab model (`t = "prefab_model"`)
+
+Added in schema 1.1. The navigation curves that the prefab descriptor (`.ppd`) of a prefab model stores, **in the local frame of the descriptor**. It describes the model, not a junction on the map.
+
+`{"t":"prefab_model","model":"prefab.<token>","frame":"prefab_local","curves":[…]}`
+
+| Field | Meaning |
+|---|---|
+| `model` | Prefab model name, as in the junction's `model`. Strictly ascending by byte order |
+| `frame` | Always `prefab_local`. A reader rejects any other value |
+| `curves` | The curves in descriptor order. **The position in this array is the curve index.** It may be empty |
+
+A curve:
+
+| Field | Meaning |
+|---|---|
+| `start`, `end` | `[x, y, z]`: the stored `f32` positions, local. Not divided by `position_scale` |
+| `start_rotation`, `end_rotation` | Four `f32` **in stored order**. The component order is **not confirmed** for prefab curves; do not assume the `[w, x, y, z]` order of node rotations |
+| `length` | The stored `f32` length. How it relates to the shape between the ends is not checked |
+| `next`, `prev` | Indices of the curves that continue this one and that lead into it |
+
+A curve for which the descriptor holds a value that is not finite has none of the five value fields; it has `"unavailable":"non_finite_value"` and keeps `next` and `prev`. No value is replaced.
+
+Numbers follow the rule of the whole format: the shortest text that reads back to the same value (an `f32` is read back exactly), and `-0` is written as `0`.
+
+**What the record is not:**
+
+- **Not world geometry.** No instance placement, node mapping (`origin`) or rotation is applied. The package does not define how to place a curve at a junction, and no such method is implemented or validated.
+- **Not a path.** Only the two end values and a length are stored; no curve model between the ends is given.
+- **Not a lane centre line** that has been verified against the game, and not a basis for steering.
+- **Not connected to `movements`.** The definition nodes and their lane slots, and the instance's `origin`, are not in the package.
+
+A record exists for every model that has at least one `resolved` junction. A model whose junctions are all `unresolved` has none. Curve names, traffic rules (see the navigation file) and the uninterpreted curve field at offset 116 are not exported.
+
 ### Footer
 
-`{"t":"footer","complete":true,"nodes":N,"roads":N,"junctions":N,"connections":N}`. **A file without the footer is incomplete and must be rejected.** The counts must equal the header and the records read.
+`{"t":"footer","complete":true,"nodes":N,"roads":N,"junctions":N,"connections":N,"prefab_models":N}`. **A file without the footer is incomplete and must be rejected.** The counts must equal the header and the records read. `prefab_models` is present exactly when the header has it.
 
 ## Evidence levels
 
@@ -186,7 +222,7 @@ Every geometric value has one of three levels:
 
 | Level | Meaning | Examples (schema 1.0) |
 |---|---|---|
-| `confirmed` | Established by the game data itself | Node positions; the stored road length; the quaternion as stored |
+| `confirmed` | Established by the game data itself | Node positions; the stored road length; the quaternion as stored; the stored values of prefab curves (as stored, in their local frame; their interpretation is not confirmed) |
 | `estimated` | Derived with a model that is only empirically supported | The curve between two nodes |
 | `unavailable` | Not known; no value is given and none may be assumed | Lane positions and widths |
 
@@ -240,6 +276,7 @@ Results are deterministic. A hit is a **candidate** for map matching: because th
 
 - the manifest: format name, supported major version, field types, known game, safe file names, a geometry file entry, and `content_id` equal to the id of the file entries;
 - every listed file: exists, has the recorded size and checksum;
+- the prefab models: known frame, strictly ascending names, finite values, curve links within the model, counts in header and footer (rotations are not checked for unit length);
 - the geometry file: header, supported major version, line length limit (4 MiB), section order, strictly ascending ids, finite numbers, unit quaternions, existing referenced nodes and roads, node links that agree with the roads, lane lists with consecutive indices, curve claims that agree with the manifest tolerance, curve boxes with minimum below maximum and an extent below 10,000 units, connection statuses that fit their pairs and reasons, junction arms that fit their nodes and roads, counts in header, footer and manifest, and the footer;
 - with `check-package`, additionally the navigation file with its reference reader, and that its roads and map nodes exist in the geometry file with equal positions.
 
@@ -303,6 +340,7 @@ The codes in the manifest's `limitations` array:
 |---|---|
 | `lane_positions_are_unavailable` | No lane has a position. No lane width is stored (LM3) |
 | `lane_widths_are_not_stored` | `width` is `null` for every lane |
+| `prefab_curves_are_local_and_not_placed` | Prefab curves are in the local frame of their model. The package gives no way to place them in the world (schema 1.1) |
 | `road_curve_is_estimated` | The curve between two nodes is a model (G1); about 0.5 % of the roads do not even reproduce the stored length |
 | `world_unit_is_unconfirmed` | The physical unit of a world unit is not confirmed (T3). Lengths and distances are in world units, not meters |
 | `road_connections_are_candidates` | No road-to-road lane connection is confirmed (LM6) |

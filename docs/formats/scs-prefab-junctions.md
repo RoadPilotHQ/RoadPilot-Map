@@ -14,7 +14,7 @@ Data basis: every prefab item of a local ETS2 (73,211) and ATS installation (84,
 
 ATS was updated by the game launcher during this step. The ATS figures here are from the updated installation. Figures in older documents come from the previous version and differ slightly (for example 224,868 instead of 224,870 roads).
 
-Sources: ts-map (dariowouters/ts-map, MIT) was used as a reference for the descriptor header and the node record; no code was copied. The curve, semaphore and block layout below was established from the data. TruckLib (GPL-2.0) was not consulted.
+Sources: ts-map (dariowouters/ts-map, MIT) was used as a reference for the descriptor header and the node record; no code was copied. The curve, semaphore and block layout below was established from the data. TruckLib (GPL-2.0) was not consulted for this layout. Its source was read later; see the [provenance record](../open-questions.md#provenance-trucklib-and-ets2la-source).
 
 ## Definition and instance
 
@@ -233,6 +233,7 @@ Signal phases, timing and the current state are runtime information. They are no
 | Type | Purpose |
 |---|---|
 | `PrefabId` | Prefab item UID |
+| `PrefabCurveShape` | The stored start, end, rotations and length of a curve, local to the descriptor. Exported by the [map package](map-package.md#prefab-model-t--prefab_model) (schema 1.1) |
 | `PrefabDefinition`, `PrefabDefinitionNode`, `PrefabCurve`, `PrefabSemaphore`, `RuleRef` | A prefab definition, per model name |
 | `PrefabInstance`, `PrefabResolution` | A placed prefab, its origin and node mapping (`definition_node`, `instance_node`), or why it is not resolved |
 | `PrefabArm`, `ArmLink` | One prefab node and what is attached to it |

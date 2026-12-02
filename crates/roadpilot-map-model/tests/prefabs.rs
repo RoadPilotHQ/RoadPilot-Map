@@ -8,10 +8,10 @@
 
 use roadpilot_map_model::{
     ArmIssue, ArmLink, Lane, LaneConfig, LaneId, LaneNetwork, LaneType, MovementStatus, Node,
-    NodeId, NodeLink, OffsetsState, PREFAB_LANE_SLOTS, Position, PrefabCurve, PrefabDefinition,
-    PrefabDefinitionNode, PrefabError, PrefabId, PrefabInstance, PrefabNetwork, PrefabResolution,
-    Road, RoadId, RoadLanes, RoadNetwork, RoadSide, Rotation, RuleRef, SlotDirection, TrafficSide,
-    TrafficSideIssue, TrafficSideState,
+    NodeId, NodeLink, OffsetsState, PREFAB_LANE_SLOTS, Position, PrefabCurve, PrefabCurveShape,
+    PrefabDefinition, PrefabDefinitionNode, PrefabError, PrefabId, PrefabInstance, PrefabNetwork,
+    PrefabResolution, Road, RoadId, RoadLanes, RoadNetwork, RoadSide, Rotation, RuleRef,
+    SlotDirection, TrafficSide, TrafficSideIssue, TrafficSideState,
 };
 
 const P: PrefabId = PrefabId(100);
@@ -61,6 +61,13 @@ fn slots(curve: Option<u16>) -> [Option<u16>; PREFAB_LANE_SLOTS] {
 
 fn definition() -> PrefabDefinition {
     let curve = |next: Vec<u16>, prev: Vec<u16>, rule: Option<RuleRef>| PrefabCurve {
+        shape: PrefabCurveShape {
+            start: [0.0; 3],
+            end: [0.0; 3],
+            start_rotation: [1.0, 0.0, 0.0, 0.0],
+            end_rotation: [1.0, 0.0, 0.0, 0.0],
+            length: 0.0,
+        },
         next,
         prev,
         traffic_rule: rule,

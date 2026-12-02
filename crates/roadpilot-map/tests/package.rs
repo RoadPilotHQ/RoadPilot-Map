@@ -11,9 +11,9 @@ use roadpilot_map::map_package::{
 };
 use roadpilot_map::model::{
     Lane, LaneConfig, LaneId, LaneNetwork, LaneType, NavigationGraph, Node, NodeId, NodeLink,
-    OffsetsState, PREFAB_LANE_SLOTS, Position, PrefabCurve, PrefabDefinition, PrefabDefinitionNode,
-    PrefabId, PrefabInstance, PrefabNetwork, PrefabResolution, Road, RoadId, RoadLanes,
-    RoadNetwork, RoadSide, Rotation, TrafficSide, TrafficSideIssue, TrafficSideState,
+    OffsetsState, PREFAB_LANE_SLOTS, Position, PrefabCurve, PrefabCurveShape, PrefabDefinition,
+    PrefabDefinitionNode, PrefabId, PrefabInstance, PrefabNetwork, PrefabResolution, Road, RoadId,
+    RoadLanes, RoadNetwork, RoadSide, Rotation, TrafficSide, TrafficSideIssue, TrafficSideState,
 };
 use roadpilot_map::{
     Game, InstallationModel, PackageCheckError, PackageOptions, PackageWriteError, check_package,
@@ -57,6 +57,13 @@ fn slots(curve: Option<u16>) -> [Option<u16>; PREFAB_LANE_SLOTS] {
 
 fn definition() -> PrefabDefinition {
     let curve = |next: Vec<u16>, prev: Vec<u16>| PrefabCurve {
+        shape: PrefabCurveShape {
+            start: [0.0; 3],
+            end: [0.0; 3],
+            start_rotation: [1.0, 0.0, 0.0, 0.0],
+            end_rotation: [1.0, 0.0, 0.0, 0.0],
+            length: 0.0,
+        },
         next,
         prev,
         traffic_rule: None,
@@ -234,6 +241,9 @@ fn the_manifest_states_what_is_known_and_what_is_not() {
         "\"distribution\":\"local_use_only\"",
         "lane_positions_are_unavailable",
         "road_curve_is_estimated",
+        "prefab_curves_are_local_and_not_placed",
+        "\"schema_version\":{\"major\":1,\"minor\":1}",
+        "\"content_revision\":2",
     ] {
         assert!(text.contains(expected), "missing {expected}");
     }
@@ -318,6 +328,28 @@ fn records_follow_the_models_and_keep_unknowns_unknown() {
             .all(|m| m.status == ConnectionStatus::Confirmed)
     );
     assert_eq!(j.arms.len(), 2);
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+#[test]
+fn prefab_curves_are_the_definitions_of_the_model_unchanged() {
+    let root = temp_dir("prefab_curves");
+    let out = root.join("pkg");
+    build(&out, PackageOptions::default());
+    let package = MapPackage::open(&out).expect("package");
+    let model = model();
+    let definitions: Vec<_> = model.prefabs.definitions().collect();
+    let records = &package.data().prefab_models;
+    assert_eq!(records.len(), definitions.len());
+    assert!(!records.is_empty());
+    for (record, definition) in records.iter().zip(definitions) {
+        assert_eq!(record.model, definition.model);
+        assert_eq!(record.curves.len(), definition.curves.len());
+        for (a, b) in record.curves.iter().zip(&definition.curves) {
+            assert_eq!(a.shape, Some(b.shape));
+            assert_eq!((&a.next, &a.prev), (&b.next, &b.prev));
+        }
+    }
     fs::remove_dir_all(&root).expect("cleanup");
 }
 

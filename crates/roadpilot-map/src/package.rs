@@ -16,15 +16,15 @@ use std::path::{Path, PathBuf};
 use roadpilot_map_geometry::{LENGTH_TOLERANCE, RoadCurve, TANGENT_MODEL};
 use roadpilot_map_model::{
     LaneConfig, LaneDirection, LaneIssue, LaneNetwork, LaneTransition, LaneType, NodeLink,
-    PrefabId, PrefabNetwork, PrefabResolution, RoadNetwork, RoadSide, TrafficSide,
-    TrafficSideIssue, TrafficSideState, TransitionIssue,
+    PrefabDefinition, PrefabId, PrefabNetwork, PrefabResolution, RoadNetwork, RoadSide,
+    TrafficSide, TrafficSideIssue, TrafficSideState, TransitionIssue,
 };
 use roadpilot_map_package as pkg;
 use roadpilot_map_package::{
     ArmLinkRecord, ArmRecord, ConnectionRecord, ConnectionStatus, Counts, CurveRecord, FileEntry,
     GeometryCounts, HashingWriter, JunctionRecord, LaneDirectionRecord, LaneRecord, LanesRecord,
-    LinkRecord, Manifest, MapPackage, MovementRecord, NodeRecord, PackageError, RoadRecord, Side,
-    TrafficSideRecord,
+    LinkRecord, Manifest, MapPackage, MovementRecord, NodeRecord, PackageError, PrefabCurveRecord,
+    PrefabModelRecord, RoadRecord, Side, TrafficSideRecord,
 };
 
 use crate::export::{
@@ -35,13 +35,14 @@ use crate::installation::InstallationModel;
 /// Revision of the generation logic. Increase it when the same game data
 /// would give different package content, for example after a change of the
 /// curve model, so that consumers can discard cached packages.
-pub const CONTENT_REVISION: u32 = 1;
+pub const CONTENT_REVISION: u32 = 2;
 
 /// Known limitations of the package data. See the specification.
-pub const PACKAGE_LIMITATIONS: [&str; 8] = [
+pub const PACKAGE_LIMITATIONS: [&str; 9] = [
     "lane_positions_are_unavailable",
     "lane_widths_are_not_stored",
     "road_curve_is_estimated",
+    "prefab_curves_are_local_and_not_placed",
     "world_unit_is_unconfirmed",
     "road_connections_are_candidates",
     "prefab_to_prefab_lane_pairing_is_unknown",
@@ -315,6 +316,34 @@ fn junction_record(
     })
 }
 
+/// The curve values of a definition, passed through unchanged. A curve with a
+/// value that is not finite cannot be written and is marked unavailable.
+fn prefab_model_record(def: &PrefabDefinition) -> PrefabModelRecord {
+    PrefabModelRecord {
+        model: def.model.clone(),
+        curves: def
+            .curves
+            .iter()
+            .map(|c| {
+                let s = c.shape;
+                let finite = s
+                    .start
+                    .iter()
+                    .chain(&s.end)
+                    .chain(&s.start_rotation)
+                    .chain(&s.end_rotation)
+                    .chain(std::iter::once(&s.length))
+                    .all(|v| v.is_finite());
+                PrefabCurveRecord {
+                    shape: finite.then_some(s),
+                    next: c.next.clone(),
+                    prev: c.prev.clone(),
+                }
+            })
+            .collect(),
+    }
+}
+
 fn connection_record(
     lanes: &LaneNetwork,
     connection: &roadpilot_map_model::RoadConnection,
@@ -530,7 +559,17 @@ fn write_files(
 
     let geometry_path = dir.join(pkg::GEOMETRY_FILE);
     let geometry_file = File::create_new(&geometry_path)?;
-    let written = pkg::write_geometry(geometry_file, counts, nodes, roads, junctions, connections)?;
+    let prefab_models: Vec<PrefabModelRecord> =
+        prefabs.definitions().map(prefab_model_record).collect();
+    let written = pkg::write_geometry_with_prefab_models(
+        geometry_file,
+        counts,
+        nodes,
+        roads,
+        junctions,
+        connections,
+        &prefab_models,
+    )?;
 
     let mut files = vec![FileEntry {
         name: pkg::GEOMETRY_FILE.to_owned(),
@@ -756,4 +795,42 @@ pub fn check_package(dir: &Path) -> Result<PackageSummary, PackageCheckError> {
         roads_length_consistent: consistent,
         navigation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use roadpilot_map_model::{PrefabCurve, PrefabCurveShape};
+
+    use super::*;
+
+    #[test]
+    fn a_non_finite_prefab_curve_is_unavailable_not_replaced() {
+        let shape = PrefabCurveShape {
+            start: [1.0, 2.0, 3.0],
+            end: [4.0, 5.0, 6.0],
+            start_rotation: [1.0, 0.0, 0.0, 0.0],
+            end_rotation: [1.0, 0.0, 0.0, 0.0],
+            length: 7.0,
+        };
+        let curve = |shape| PrefabCurve {
+            shape,
+            next: vec![],
+            prev: vec![],
+            traffic_rule: None,
+        };
+        let record = prefab_model_record(&PrefabDefinition {
+            model: "prefab.x".to_owned(),
+            nodes: vec![],
+            curves: vec![
+                curve(shape),
+                curve(PrefabCurveShape {
+                    end: [4.0, f32::INFINITY, 6.0],
+                    ..shape
+                }),
+            ],
+            semaphores: vec![],
+        });
+        assert_eq!(record.curves[0].shape, Some(shape));
+        assert_eq!(record.curves[1].shape, None);
+    }
 }

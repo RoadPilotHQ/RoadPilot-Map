@@ -10,13 +10,13 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{BufRead, Read};
 
-use roadpilot_map_model::Quality;
+use roadpilot_map_model::{PrefabCurveShape, Quality};
 
 use crate::json::{self, Json};
 use crate::records::{
     ArmLinkRecord, ArmRecord, ConnectionRecord, ConnectionStatus, CurveRecord, JunctionRecord,
     LaneDirectionRecord, LaneRecord, LanesRecord, LinkRecord, MovementRecord, NodeRecord,
-    RoadRecord, Side, TrafficSideRecord,
+    PrefabCurveRecord, PrefabModelRecord, RoadRecord, Side, TrafficSideRecord,
 };
 use crate::{GEOMETRY_FORMAT_NAME, SCHEMA_MAJOR};
 
@@ -69,6 +69,9 @@ pub struct GeometryData {
     pub roads: Vec<RoadRecord>,
     pub junctions: Vec<JunctionRecord>,
     pub connections: Vec<ConnectionRecord>,
+    /// Curve geometry per prefab model, in local coordinates (schema 1.1;
+    /// empty for older files).
+    pub prefab_models: Vec<PrefabModelRecord>,
     /// Records of an unknown type that were ignored.
     pub ignored_records: usize,
 }
@@ -397,6 +400,70 @@ fn junction_record(v: &Json) -> Result<JunctionRecord, Fail> {
     })
 }
 
+fn f32_of(v: &Json, what: &str) -> Result<f32, Fail> {
+    let value = f64_of(v, what)? as f32;
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(format!("{what} is out of range"))
+    }
+}
+
+fn f32s<const N: usize>(obj: &Json, key: &str) -> Result<[f32; N], Fail> {
+    let a = array_of(obj, key)?;
+    if a.len() != N {
+        return Err(format!("\"{key}\" needs {N} numbers"));
+    }
+    let mut out = [0f32; N];
+    for (slot, v) in out.iter_mut().zip(a) {
+        *slot = f32_of(v, key)?;
+    }
+    Ok(out)
+}
+
+fn curve_links(obj: &Json, key: &str, curves: usize) -> Result<Vec<u16>, Fail> {
+    array_of(obj, key)?
+        .iter()
+        .map(|v| {
+            v.as_i64()
+                .and_then(|i| u16::try_from(i).ok())
+                .filter(|&i| usize::from(i) < curves)
+                .ok_or_else(|| format!("\"{key}\" names a curve that does not exist"))
+        })
+        .collect()
+}
+
+// Values are taken as stored: rotations are deliberately not checked for
+// unit length, and nothing relates the curves to a placed junction.
+fn prefab_model_record(v: &Json) -> Result<PrefabModelRecord, Fail> {
+    if str_of(v, "frame")? != "prefab_local" {
+        return Err("unknown prefab curve frame".to_owned());
+    }
+    let list = array_of(v, "curves")?;
+    let mut curves = Vec::new();
+    for c in list {
+        let shape = match opt_str(c, "unavailable")? {
+            Some(_) => None,
+            None => Some(PrefabCurveShape {
+                start: f32s(c, "start")?,
+                end: f32s(c, "end")?,
+                start_rotation: f32s(c, "start_rotation")?,
+                end_rotation: f32s(c, "end_rotation")?,
+                length: f32_of(req(c, "length")?, "length")?,
+            }),
+        };
+        curves.push(PrefabCurveRecord {
+            shape,
+            next: curve_links(c, "next", list.len())?,
+            prev: curve_links(c, "prev", list.len())?,
+        });
+    }
+    Ok(PrefabModelRecord {
+        model: str_of(v, "model")?.to_owned(),
+        curves,
+    })
+}
+
 fn lane_ref(v: &Json) -> Result<(Side, u16), Fail> {
     let s = v.as_str().ok_or("a lane reference must be a string")?;
     let side = match s.as_bytes().first() {
@@ -457,6 +524,7 @@ enum Stage {
     Roads,
     Junctions,
     Connections,
+    PrefabModels,
     Done,
 }
 
@@ -466,6 +534,15 @@ struct Declared {
     roads: u64,
     junctions: u64,
     connections: u64,
+    /// Optional; 0 if the header does not name it.
+    prefab_models: u64,
+}
+
+fn optional_count(obj: &Json, key: &str) -> Result<u64, Fail> {
+    match obj.get(key) {
+        Some(_) => u64_of(obj, key),
+        None => Ok(0),
+    }
 }
 
 fn ascending(prev: Option<u64>, id: u64, what: &str) -> Result<(), Fail> {
@@ -541,6 +618,7 @@ pub fn read_geometry<R: BufRead>(
             roads: u64_of(counts, "roads")?,
             junctions: u64_of(counts, "junctions")?,
             connections: u64_of(counts, "connections")?,
+            prefab_models: optional_count(counts, "prefab_models")?,
         })
     })()
     .map_err(|message| ReadError::Line { line: 1, message })?;
@@ -551,6 +629,7 @@ pub fn read_geometry<R: BufRead>(
         roads: Vec::new(),
         junctions: Vec::new(),
         connections: Vec::new(),
+        prefab_models: Vec::new(),
         ignored_records: 0,
     };
     let mut stage = Stage::Nodes;
@@ -664,6 +743,20 @@ pub fn read_geometry<R: BufRead>(
                 }
                 data.connections.push(c);
             }
+            "prefab_model" => {
+                stage = Stage::PrefabModels;
+                let m = prefab_model_record(&v).map_err(at)?;
+                if data
+                    .prefab_models
+                    .last()
+                    .is_some_and(|p| m.model <= p.model)
+                {
+                    return Err(at(
+                        "prefab model names must be strictly ascending".to_owned()
+                    ));
+                }
+                data.prefab_models.push(m);
+            }
             "footer" => {
                 if v.get("complete").and_then(Json::as_bool) != Some(true) {
                     return Err(at("the footer must say complete: true".to_owned()));
@@ -687,6 +780,14 @@ pub fn read_geometry<R: BufRead>(
                             ),
                         });
                     }
+                }
+                let found = data.prefab_models.len() as u64;
+                let footer = optional_count(&v, "prefab_models").map_err(at)?;
+                if found != declared.prefab_models || footer != declared.prefab_models {
+                    return Err(at(format!(
+                        "prefab_models: header says {}, the file has {found}, the footer says {footer}",
+                        declared.prefab_models
+                    )));
                 }
                 stage = Stage::Done;
             }

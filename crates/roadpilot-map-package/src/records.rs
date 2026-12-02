@@ -4,7 +4,7 @@
 //! specification for their stability). Nothing here is read from or written
 //! to a file; see `write` and `read`.
 
-use roadpilot_map_model::Quality;
+use roadpilot_map_model::{PrefabCurveShape, Quality};
 
 /// Which side of the stored road direction (start to end node).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -241,6 +241,28 @@ pub struct JunctionRecord {
     pub nodes: Vec<u64>,
     pub arms: Vec<ArmRecord>,
     pub movements: Vec<MovementRecord>,
+}
+
+/// One navigation curve of a prefab model, in the model's local frame. Its
+/// index is its position in [`PrefabModelRecord::curves`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrefabCurveRecord {
+    /// The stored values, or `None` if the descriptor holds a value that is
+    /// not finite for this curve.
+    pub shape: Option<PrefabCurveShape>,
+    /// Indices of the curves that continue this one.
+    pub next: Vec<u16>,
+    /// Indices of the curves that lead into this one.
+    pub prev: Vec<u16>,
+}
+
+/// The curve geometry of a prefab model (schema 1.1). It describes the
+/// model, not a placed junction: nothing here is in world coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrefabModelRecord {
+    /// The model name, `prefab.<token>`, as in [`JunctionRecord::model`].
+    pub model: String,
+    pub curves: Vec<PrefabCurveRecord>,
 }
 
 /// Which lane of the road a lane connection end belongs to, as side and

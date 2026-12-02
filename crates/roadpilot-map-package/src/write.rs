@@ -10,8 +10,8 @@ use crate::checksum::HashingWriter;
 use crate::json;
 use crate::records::{
     ArmLinkRecord, ConnectionRecord, ConnectionStatus, CurveRecord, JunctionRecord,
-    LaneDirectionRecord, LanesRecord, LinkRecord, MovementRecord, NodeRecord, RoadRecord,
-    TrafficSideRecord,
+    LaneDirectionRecord, LanesRecord, LinkRecord, MovementRecord, NodeRecord, PrefabModelRecord,
+    RoadRecord, TrafficSideRecord,
 };
 use crate::{GEOMETRY_FORMAT_NAME, SCHEMA_MAJOR, SCHEMA_MINOR};
 
@@ -333,7 +333,63 @@ fn connection_line(out: &mut String, c: &ConnectionRecord) {
     out.push_str("}\n");
 }
 
-/// Writes the geometry file.
+fn floats(out: &mut String, values: &[f32], what: &str) -> Result<(), WriteError> {
+    out.push('[');
+    for (i, v) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        float(out, f64::from(*v), what)?;
+    }
+    out.push(']');
+    Ok(())
+}
+
+fn indices(out: &mut String, values: &[u16]) {
+    out.push('[');
+    for (i, v) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{v}");
+    }
+    out.push(']');
+}
+
+fn prefab_model_line(out: &mut String, m: &PrefabModelRecord) -> Result<(), WriteError> {
+    out.push_str("{\"t\":\"prefab_model\",\"model\":");
+    json::push_str(out, &m.model);
+    out.push_str(",\"frame\":\"prefab_local\",\"curves\":[");
+    for (i, c) in m.curves.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match &c.shape {
+            Some(s) => {
+                out.push_str("{\"start\":");
+                floats(out, &s.start, "prefab curve start")?;
+                out.push_str(",\"end\":");
+                floats(out, &s.end, "prefab curve end")?;
+                out.push_str(",\"start_rotation\":");
+                floats(out, &s.start_rotation, "prefab curve start rotation")?;
+                out.push_str(",\"end_rotation\":");
+                floats(out, &s.end_rotation, "prefab curve end rotation")?;
+                out.push_str(",\"length\":");
+                float(out, f64::from(s.length), "prefab curve length")?;
+            }
+            None => out.push_str("{\"unavailable\":\"non_finite_value\""),
+        }
+        out.push_str(",\"next\":");
+        indices(out, &c.next);
+        out.push_str(",\"prev\":");
+        indices(out, &c.prev);
+        out.push('}');
+    }
+    out.push_str("]}\n");
+    Ok(())
+}
+
+/// Writes the geometry file without prefab curve geometry.
 ///
 /// `counts` are declared in the header and must equal the number of records
 /// the iterators yield. Records must come in strictly ascending id order
@@ -359,11 +415,45 @@ where
     J: IntoIterator<Item = JunctionRecord>,
     C: IntoIterator<Item = ConnectionRecord>,
 {
+    write_geometry_with_prefab_models(writer, counts, nodes, roads, junctions, connections, &[])
+}
+
+/// Writes the geometry file with the curve geometry of prefab models.
+///
+/// Like [`write_geometry`]; the `prefab_model` records follow the
+/// connections, and their number is declared in the header and the footer if
+/// there is at least one. `prefab_models` must be in strictly ascending
+/// order of their model names.
+///
+/// # Errors
+///
+/// As [`write_geometry`].
+pub fn write_geometry_with_prefab_models<W, N, R, J, C>(
+    writer: W,
+    counts: GeometryCounts,
+    nodes: N,
+    roads: R,
+    junctions: J,
+    connections: C,
+    prefab_models: &[PrefabModelRecord],
+) -> Result<WrittenFile, WriteError>
+where
+    W: Write,
+    N: IntoIterator<Item = NodeRecord>,
+    R: IntoIterator<Item = RoadRecord>,
+    J: IntoIterator<Item = JunctionRecord>,
+    C: IntoIterator<Item = ConnectionRecord>,
+{
     let mut w = HashingWriter::new(BufWriter::with_capacity(1 << 20, writer));
     let mut line = String::with_capacity(1024);
+    let prefab_count = if prefab_models.is_empty() {
+        String::new()
+    } else {
+        format!(",\"prefab_models\":{}", prefab_models.len())
+    };
     let _ = writeln!(
         line,
-        "{{\"t\":\"header\",\"format\":\"{GEOMETRY_FORMAT_NAME}\",\"schema_version\":{{\"major\":{SCHEMA_MAJOR},\"minor\":{SCHEMA_MINOR}}},\"counts\":{{\"nodes\":{},\"roads\":{},\"junctions\":{},\"connections\":{}}}}}",
+        "{{\"t\":\"header\",\"format\":\"{GEOMETRY_FORMAT_NAME}\",\"schema_version\":{{\"major\":{SCHEMA_MAJOR},\"minor\":{SCHEMA_MINOR}}},\"counts\":{{\"nodes\":{},\"roads\":{},\"junctions\":{},\"connections\":{}{prefab_count}}}}}",
         counts.nodes, counts.roads, counts.junctions, counts.connections
     );
     w.write_all(line.as_bytes())?;
@@ -416,10 +506,16 @@ where
         return Err(mismatch("connections", c, counts.connections));
     }
 
+    for model in prefab_models {
+        line.clear();
+        prefab_model_line(&mut line, model)?;
+        w.write_all(line.as_bytes())?;
+    }
+
     line.clear();
     let _ = writeln!(
         line,
-        "{{\"t\":\"footer\",\"complete\":true,\"nodes\":{n},\"roads\":{r},\"junctions\":{j},\"connections\":{c}}}"
+        "{{\"t\":\"footer\",\"complete\":true,\"nodes\":{n},\"roads\":{r},\"junctions\":{j},\"connections\":{c}{prefab_count}}}"
     );
     w.write_all(line.as_bytes())?;
     w.flush()?;
