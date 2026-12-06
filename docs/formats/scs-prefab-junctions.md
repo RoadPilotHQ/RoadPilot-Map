@@ -113,12 +113,58 @@ ETS2 descriptors hold 6,465 semaphores and ATS descriptors 5,429.
 ### Node mapping
 
 - Confirmed: an instance has exactly as many nodes as its definition.
-- **The origin byte.** It is stored 8 bytes after the connected item list (see [SCS sector format](scs-sector-format.md#decoded-item-fields)). Instance node `i` is definition node `(i + origin) % n`.
+- **The origin byte.** It is stored 8 bytes after the connected item list (see [SCS sector format](scs-sector-format.md#decoded-item-fields)). Instance node `i` is definition node `(i + origin) % n`. The byte is a stored value. That it **means** this cyclic offset is a measured interpretation, not a stored relationship; see [Evidence for the node mapping](#evidence-for-the-node-mapping).
 - **Measured:** this mapping keeps all horizontal distances between the nodes, within 0.05 units, for 72,351 of 73,211 (ETS2) and 83,844 of 84,874 (ATS) instances (98.8 % each). Heights are not compared.
 - The identity mapping fits 46,736 (ETS2) and 62,867 (ATS) instances, and `(i − origin) % n` fits 48,100 and 65,959. Every instance that fits one of them also fits the origin mapping.
 - The remaining 860 and 1,030 instances fit none of the three. Why is unknown (PJ2).
 
 The builder applies this check. An instance that fails it gets `NodeGeometryMismatch`. Its nodes are not mapped and it has no movements; no other mapping is guessed.
+
+`Resolved` therefore means only that the stored origin gives a mapping that is **geometrically consistent** (all horizontal node distances agree within 0.05 units). It does not mean that the mapping is individually confirmed. The next section says how far each instance is confirmed.
+
+### Evidence for the node mapping
+
+Source: an offline linkage integrity measurement of 2026-12-04 on one local installation of each game (ATS Steam build 26645097, ETS2 build 26644872), at commit `9c2de64`. The tool is a throwaway program outside the repository and its raw output is not part of the repository. Nothing here was compared with the game world: every result is the internal consistency of the stored data. The shares below are **measured shares of one dataset each**. They are not probabilities that a mapping is right for a given instance, and they are not guarantees for other game versions.
+
+The test per instance: instance node `i` maps to descriptor node `σ(i)`, and every pairwise horizontal (X, Z) distance must agree within 0.05 units (the parser's own criterion). The candidates are the `n` cyclic rotations `σ(i) = (i + k) mod n`; the stored origin names one of them. This assumes that descriptor-node order is preserved.
+
+| Class of instance | ATS | ETS2 | Reading |
+|---|---:|---:|---|
+| Exactly one cyclic rotation passes the distance test, and it is the origin rotation | 48.9 % | 66.1 % | Measurement-supported. Individually distinguished from the other rotations, under the cyclic assumption |
+| Several rotations pass; the lane-count check favours the origin rotation | 15.0 % | 12.6 % | Measurement-supported, weaker. The lane-count check is supporting evidence, not proof, and depends on the lane model and the traffic-side rule (LM2, NV1) |
+| Several rotations pass; no individual confirmation (tie, no lane data, or the lane check does not favour origin) | 34.9 % | 20.1 % | **Derived from the formula only.** The mapping rests on the formula holding for other instances |
+| No rotation passes (`NodeGeometryMismatch`) | 1.2 % | 1.2 % | No mapping is made (PJ2) |
+| Not testable (one node) | under 0.1 % | under 0.1 % | No distance exists |
+
+Denominators: 84,874 ATS and 73,246 ETS2 instances. The ETS2 count differs from the 73,211 used elsewhere in this document, which was measured on an earlier game version; the cause of the difference was not checked.
+
+What the measurement does and does not show:
+
+- Where the distance test singles out one rotation, it was the origin rotation in every case. No testable instance has a failing origin mapping while another rotation passes.
+- Passing alone is weak evidence: 56.0 % of all candidate rotations pass in ATS and 48.3 % in ETS2.
+- If arbitrary node assignments are allowed instead of rotations, a unique assignment exists for only 20.9 % (ATS) and 27.5 % (ETS2) of instances. Much of the uniqueness above comes from assuming that node order is preserved. **That descriptor-node order proves the arm mapping is an assumption, not a result.**
+- The test uses horizontal distances only. Heights, node directions and rotations were not used, so it says nothing about orientation or placement.
+- The result depends on the tolerance. At 0.01 the share of instances where no rotation passes rises to 5.6 % (ATS) and 6.9 % (ETS2); at 0.25 it falls to under 0.1 %. This is not a recommendation to change the tolerance.
+
+#### Two-node prefabs
+
+For a prefab with two nodes there is one distance, and swapping the two nodes leaves it unchanged. **Distance testing cannot distinguish the two possible mappings.** Both pass or both fail. Of the 2-node instances, 34,945 (ATS) and 19,232 (ETS2) pass in both mappings, and a further 461 and 245 pass in neither.
+
+The lane-count check was used as supporting evidence for these. For instances with `origin != 0`, where the byte changes the result, lane counts favoured the stored origin in 3,979 (ATS) and 822 (ETS2) cases, tied in 3,317 and 2,818, and were **against it in none**. That no case contradicts the stored mapping is **not proof**: many cases are ties, and the check compares counts of used slots, not slot order or lane identity.
+
+**Consequence for consumers.** For a two-node prefab, the choice of mapping decides which arm owns the input slots and which owns the output slots, so it decides the orientation of every internal movement. A consumer for which input/output orientation matters must not rely on the origin mapping of such an instance as if it were verified. The same applies to every instance in the third class above.
+
+#### What is confirmed, measured and unconfirmed
+
+| Relationship | Level |
+|---|---|
+| Curve indices, `next` / `prev` links, and the curve chain from a stored slot to another (path connectivity) | **Confirmed**: stored in the descriptor; the parser rejects out-of-range indices and unmirrored links |
+| Which curve each slot of a descriptor node holds | **Confirmed**: stored in the descriptor |
+| The origin byte of an instance | **Confirmed** as a stored value |
+| Instance node `i` is descriptor node `(i + origin) % n`, where the distance test singles out that rotation | **Measured** (first class above) |
+| The same, where distance is ambiguous but lane counts favour it | **Measured**, supporting evidence only (second class) |
+| The same, without individual confirmation, including ambiguous two-node prefabs | **Unconfirmed**: derived from the formula (third class) |
+| That a geometrically consistent mapping is the true one | **Unconfirmed** for every instance that is not individually distinguished, and not proven for the others |
 
 | Instance resolution | ETS2 | ATS |
 |---|---|---|
@@ -157,7 +203,7 @@ An **internal movement** (`PrefabMovement`) is a path through the curve graph fr
 - It is iterative and bounded by the number of curves, so loops terminate.
 - The movement lists the traffic rules found on the curves between the two slots.
 
-These movements are **Confirmed**: the curve links and slot assignments are stored explicitly. Two things are not modelled:
+These movements are **Confirmed** in this sense only: the curve links and slot assignments are stored explicitly, so a stored chain of curves leads from one descriptor slot to another. `from_arm` and `to_arm` are instance node indices obtained through the node mapping, which is individually confirmed only for part of the instances (see [Evidence for the node mapping](#evidence-for-the-node-mapping)). "Confirmed" does not cover which arm of the map a slot belongs to. Two things are not modelled:
 
 - whether a vehicle may use a movement under a traffic rule;
 - whether a traffic light governs it.
@@ -205,7 +251,8 @@ Larger junctions are made of several prefabs joined node to node. Lane transitio
 
 | Status | Used for |
 |---|---|
-| **Confirmed** | Road–prefab attachment at a node (stored node links); internal movements (stored curve links); instance-to-definition node mapping where the geometry check passes |
+| **Confirmed** | Road–prefab attachment at a node (stored node links); internal movements as stored curve chains between descriptor slots (not the arm they belong to) |
+| **Measured** (not Confirmed) | Instance-to-definition node mapping `(i + origin) % n`: geometrically consistent where the geometry check passes, individually distinguished only for part of the instances; see [Evidence for the node mapping](#evidence-for-the-node-mapping) |
 | **Candidate** | Road lane to prefab slot, and therefore road lane to road lane through a prefab |
 | **Unknown** | Prefab-to-prefab lane transitions; arms with a lane count mismatch or unknown lanes; instances that fail the geometry check; the semaphore that governs a movement |
 | **Forbidden** | **Not produced.** No field was found that marks a movement as forbidden. Curves without a link are simply not connected, and traffic rules are referenced but not interpreted. |
@@ -257,6 +304,7 @@ The format and all rules are identical. Differences are in the data only:
 |---|---|
 | PJ1 | Meaning of the curve field at offset 116, and which semaphore (if any) governs a curve. |
 | PJ2 | Why 1.2 % of instances do not fit the origin mapping (mirrored, scaled or differently rotated prefabs?). |
+| PJ9 | Whether the origin mapping is the true mapping for instances that are not individually distinguished (34.9 % ATS, 20.1 % ETS2), in particular two-node prefabs, where distance cannot decide. |
 | PJ3 | How the full `tr_semaphore_profile` is chosen from the semaphore token and the `prefab_model`. |
 | PJ4 | How lanes continue across two directly joined prefabs (slot pairing at a shared node). 13,457 joints in ETS2 and 16,162 in ATS; the slot counts are consistent in both directions for 87 % and 88 % of them. The joints are the second main cause of the small connected pieces of the navigation graph ([connectivity audit](../navigation/connectivity-audit.md)). |
 | PJ5 | Meaning of `traffic_rule_data` rules, and how prefab-wide input and output rules relate to curve rules. |

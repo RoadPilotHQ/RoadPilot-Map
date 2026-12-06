@@ -165,6 +165,8 @@ A junction is a prefab instance on the map. There is no separate junction concep
 | `arms` | Per node: `index`, `node` and `link`: `{"kind":"road","road":hex,"ends_here":bool}`, `prefab`, `item`, `unresolved` or `none`. The road named by an arm must end (`ends_here`) or start at the arm's node |
 | `movements` | The stored internal lane movements: `from_arm`, `from_slot`, `to_arm`, `to_slot`, `status` (`confirmed`: the prefab descriptor stores the curve chain) |
 
+**What `confirmed` means on a movement.** It says that the prefab descriptor stores a chain of curves from the input slot to the output slot. `from_arm` and `to_arm` are instance node indices that come from the origin mapping `(i + origin) % n`. That mapping is geometrically consistent for every `resolved` junction, but individually distinguished only for part of them (ATS 48.9 % by distance alone, a further 15.0 % with lane-count support; ETS2 66.1 % and 12.6 %; the rest, 34.9 % and 20.1 %, rests on the formula alone). Distance cannot tell the two mappings of a two-node prefab apart, so for such a junction the arm that owns the input slot is not verified. The status is not changed by this and the package does not carry the evidence class; a consumer for which orientation matters must treat the arm assignment as unverified. See [Evidence for the node mapping](scs-prefab-junctions.md#evidence-for-the-node-mapping). The percentages are measured shares of one dataset each, not probabilities.
+
 Which road lane belongs to which prefab slot is **not** here; those pairings are candidate edges of the navigation file.
 
 ### Connection (`t = "connection"`)
