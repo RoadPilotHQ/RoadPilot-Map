@@ -7,6 +7,8 @@ use std::io::BufReader;
 use std::path::Path;
 
 use crate::checksum::checksum_reader;
+use roadpilot_map_model::Quality;
+
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest, ManifestError};
 use crate::read::{GeometryData, ReadError, read_geometry};
 use crate::records::{CurveRecord, LanesRecord, NodeRecord, RoadRecord};
@@ -182,6 +184,15 @@ impl MapPackage {
                     "{name}: the manifest says {declared}, the geometry file has {found}"
                 )));
             }
+        }
+        let has_centres = data.roads.iter().any(|r| match &r.lanes {
+            LanesRecord::Resolved(l) => l.iter().any(|l| l.center.is_some()),
+            LanesRecord::Unresolved(_) => false,
+        });
+        if has_centres != (manifest.lane_position == Quality::Estimated) {
+            return Err(PackageError::Inconsistent(
+                "lane_position of the manifest does not fit the lanes".to_owned(),
+            ));
         }
         let nodes_by_id: HashMap<u64, usize> = data
             .nodes

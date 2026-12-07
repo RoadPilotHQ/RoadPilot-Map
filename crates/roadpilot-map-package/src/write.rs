@@ -6,6 +6,8 @@
 use std::fmt::{self, Write as _};
 use std::io::{self, BufWriter, Write};
 
+use roadpilot_map_model::Quality;
+
 use crate::checksum::HashingWriter;
 use crate::json;
 use crate::records::{
@@ -154,9 +156,24 @@ fn lanes_json(out: &mut String, lanes: &LanesRecord) -> Result<u64, WriteError> 
                 }
                 let _ = write!(
                     out,
-                    ",\"width\":null,\"geometry\":\"{}\"}}",
+                    ",\"width\":null,\"geometry\":\"{}\"",
                     l.geometry.as_str()
                 );
+                if let Some(center) = l.center {
+                    if l.geometry != Quality::Estimated {
+                        return Err(WriteError::Invalid(
+                            "a lane centre must be marked estimated".to_owned(),
+                        ));
+                    }
+                    out.push_str(",\"center_offset\":");
+                    float(out, center.offset, "lane centre offset")?;
+                    let _ = write!(
+                        out,
+                        ",\"center_offset_template_checked\":{}",
+                        center.template_checked
+                    );
+                }
+                out.push('}');
             }
             out.push_str("]}");
             Ok(list.len() as u64)

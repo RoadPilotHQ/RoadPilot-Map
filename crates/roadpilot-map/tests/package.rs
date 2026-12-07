@@ -72,10 +72,12 @@ fn definition() -> PrefabDefinition {
         model: "prefab.x".to_owned(),
         nodes: vec![
             PrefabDefinitionNode {
+                position: [0.0; 3],
                 input_slots: slots(Some(0)),
                 output_slots: slots(Some(3)),
             },
             PrefabDefinitionNode {
+                position: [0.0; 3],
                 input_slots: slots(Some(2)),
                 output_slots: slots(Some(1)),
             },
@@ -168,6 +170,7 @@ fn model() -> InstallationModel {
     .expect("prefabs");
     let graph = NavigationGraph::build(&network, &lanes, &prefabs).expect("graph");
     InstallationModel {
+        template_lanes: Default::default(),
         game: Game::Ets2,
         network,
         lanes,
@@ -242,8 +245,8 @@ fn the_manifest_states_what_is_known_and_what_is_not() {
         "lane_positions_are_unavailable",
         "road_curve_is_estimated",
         "prefab_curves_are_local_and_not_placed",
-        "\"schema_version\":{\"major\":1,\"minor\":1}",
-        "\"content_revision\":2",
+        "\"schema_version\":{\"major\":1,\"minor\":2}",
+        "\"content_revision\":3",
     ] {
         assert!(text.contains(expected), "missing {expected}");
     }
@@ -621,6 +624,7 @@ fn an_empty_installation_gives_a_valid_empty_package() {
         .finish()
         .expect("graph");
     let empty = InstallationModel {
+        template_lanes: Default::default(),
         game: Game::Ats,
         network,
         lanes,

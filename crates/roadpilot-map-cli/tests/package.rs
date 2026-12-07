@@ -38,6 +38,7 @@ fn empty_package(dir: &std::path::Path) {
     let prefabs = PrefabNetwork::new(&network, [], []).expect("prefabs");
     let graph = NavigationGraphBuilder::new().finish().expect("graph");
     let model = InstallationModel {
+        template_lanes: Default::default(),
         game: Game::Ets2,
         network,
         lanes,

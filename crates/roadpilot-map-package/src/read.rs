@@ -15,8 +15,8 @@ use roadpilot_map_model::{PrefabCurveShape, Quality};
 use crate::json::{self, Json};
 use crate::records::{
     ArmLinkRecord, ArmRecord, ConnectionRecord, ConnectionStatus, CurveRecord, JunctionRecord,
-    LaneDirectionRecord, LaneRecord, LanesRecord, LinkRecord, MovementRecord, NodeRecord,
-    PrefabCurveRecord, PrefabModelRecord, RoadRecord, Side, TrafficSideRecord,
+    LaneCentreRecord, LaneDirectionRecord, LaneRecord, LanesRecord, LinkRecord, MovementRecord,
+    NodeRecord, PrefabCurveRecord, PrefabModelRecord, RoadRecord, Side, TrafficSideRecord,
 };
 use crate::{GEOMETRY_FORMAT_NAME, SCHEMA_MAJOR};
 
@@ -193,6 +193,29 @@ fn node_record(v: &Json) -> Result<NodeRecord, Fail> {
     })
 }
 
+/// Largest accepted lane centre offset, world units.
+const MAX_CENTER_OFFSET: f64 = 1000.0;
+
+fn center_of(lane: &Json, geometry: Quality) -> Result<Option<LaneCentreRecord>, Fail> {
+    let Some(value) = lane.get("center_offset") else {
+        if lane.get("center_offset_template_checked").is_some() {
+            return Err("a template check without a lane centre".to_owned());
+        }
+        return Ok(None);
+    };
+    let offset = f64_of(value, "a lane centre offset")?;
+    if offset.abs() > MAX_CENTER_OFFSET {
+        return Err("lane centre offset is out of range".to_owned());
+    }
+    if geometry != Quality::Estimated {
+        return Err("a lane centre must be marked estimated".to_owned());
+    }
+    Ok(Some(LaneCentreRecord {
+        offset,
+        template_checked: bool_of(lane, "center_offset_template_checked")?,
+    }))
+}
+
 fn lanes_of(v: &Json) -> Result<LanesRecord, Fail> {
     match str_of(v, "status")? {
         "unresolved" => Ok(LanesRecord::Unresolved(str_of(v, "reason")?.to_owned())),
@@ -225,7 +248,9 @@ fn lanes_of(v: &Json) -> Result<LanesRecord, Fail> {
                 }
                 let geometry = Quality::parse(str_of(l, "geometry")?)
                     .ok_or("unknown lane geometry quality")?;
+                let center = center_of(l, geometry)?;
                 lanes.push(LaneRecord {
+                    center,
                     side,
                     index,
                     lane_type: str_of(l, "type")?.to_owned(),

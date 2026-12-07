@@ -80,6 +80,17 @@ pub enum LaneDirectionRecord {
     Backward,
 }
 
+/// The estimated position of a lane centre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LaneCentreRecord {
+    /// Signed lateral offset from the node curve in world units, positive to
+    /// the right of the stored road direction.
+    pub offset: f64,
+    /// The road template gives the same position. `false`: the template could
+    /// not be interpreted, so prefab lane slots are the only source.
+    pub template_checked: bool,
+}
+
 /// One lane of a road.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaneRecord {
@@ -96,9 +107,11 @@ pub struct LaneRecord {
     /// The stored offset pair, unit and meaning unknown. `None` if not
     /// stored or not assignable.
     pub offset: Option<[f64; 2]>,
-    /// Quality of the lane's position data. [`Quality::Unavailable`] in
-    /// schema 1.0: no lane width is stored.
+    /// Quality of the lane's position data: [`Quality::Estimated`] with a
+    /// `center`, otherwise [`Quality::Unavailable`].
     pub geometry: Quality,
+    /// The estimated lane centre (schema 1.2), `None` if there is none.
+    pub center: Option<LaneCentreRecord>,
 }
 
 /// The lanes of a road.

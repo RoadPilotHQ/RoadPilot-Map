@@ -22,6 +22,7 @@ fn node(id: u64, z_world: i32, backward: LinkRecord, forward: LinkRecord) -> Nod
 
 fn lane(side: Side, index: u16, direction: Option<LaneDirectionRecord>) -> LaneRecord {
     LaneRecord {
+        center: None,
         side,
         index,
         lane_type: "traffic_lane.road".to_owned(),
@@ -230,7 +231,7 @@ fn rejects_unsupported_major_versions_and_accepts_newer_minors() {
     let t = text(&fixture());
     let v2 = t.replacen("\"major\":1", "\"major\":2", 1);
     assert_eq!(read(&v2), Err(ReadError::UnsupportedVersion { major: 2 }));
-    let minor = t.replacen("\"minor\":1", "\"minor\":7", 1);
+    let minor = t.replacen("\"minor\":2", "\"minor\":7", 1);
     assert_eq!(read(&minor).expect("valid").schema_minor, 7);
 }
 
@@ -482,6 +483,7 @@ fn manifest_for(bytes: &[u8], f: &Fixture, info: &WrittenFile) -> Manifest {
         curve_model: "hermite_stored_length".to_owned(),
         length_tolerance: 0.001,
         spatial_cell_size: DEFAULT_SPATIAL_CELL_SIZE,
+        lane_position: Quality::Unavailable,
         limitations: vec!["lane_positions_are_unavailable".to_owned()],
         files: vec![FileEntry {
             name: GEOMETRY_FILE.to_owned(),
@@ -702,7 +704,7 @@ fn prefab_curves_only_add_to_the_file() {
 
 #[test]
 fn files_without_prefab_curves_still_read() {
-    let old = text(&fixture()).replacen("\"minor\":1", "\"minor\":0", 1);
+    let old = text(&fixture()).replacen("\"minor\":2", "\"minor\":0", 1);
     let data = read(&old).expect("valid");
     assert_eq!(data.schema_minor, 0);
     assert!(data.prefab_models.is_empty());
@@ -754,4 +756,44 @@ fn writer_refuses_non_finite_prefab_values() {
         &models,
     );
     assert!(matches!(result, Err(WriteError::Invalid(_))));
+}
+
+#[test]
+fn lane_centres_round_trip_and_are_checked() {
+    let plain = text(&fixture());
+    // Without a centre nothing about it is written, as before schema 1.2.
+    assert!(!plain.contains("center_offset"));
+    let unavailable = "\"width\":null,\"geometry\":\"unavailable\"}";
+    let centred = "\"width\":null,\"geometry\":\"estimated\",\"center_offset\":-2.25,\"center_offset_template_checked\":true}";
+    assert!(plain.contains(unavailable));
+    let with = |lane: &str| read(&plain.replacen(unavailable, lane, 1));
+
+    let mut f = fixture();
+    let LanesRecord::Resolved(lanes) = &mut f.roads[0].lanes else {
+        panic!("the first road of the fixture has lanes");
+    };
+    lanes[0].geometry = Quality::Estimated;
+    lanes[0].center = Some(LaneCentreRecord {
+        offset: -2.25,
+        template_checked: true,
+    });
+    let written = text(&f);
+    assert!(
+        written.contains(centred),
+        "{written}
+{centred}"
+    );
+    assert_eq!(read(&written).expect("valid").roads, f.roads);
+    assert_eq!(with(centred).expect("valid").roads, f.roads);
+
+    for bad in [
+        centred.replace("estimated", "confirmed"),
+        centred.replace("estimated", "unavailable"),
+        centred.replace("-2.25", "5000"),
+        centred.replace("-2.25", "\"near\""),
+        centred.replace(",\"center_offset_template_checked\":true", ""),
+        centred.replace(",\"center_offset\":-2.25", ""),
+    ] {
+        assert!(with(&bad).is_err(), "{bad}");
+    }
 }

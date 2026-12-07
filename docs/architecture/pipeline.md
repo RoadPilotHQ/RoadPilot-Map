@@ -10,7 +10,7 @@ This document describes the stages that turn a local ATS or ETS2 installation in
 | 2. Archive read | Implemented for HashFS v2 |
 | 3. Parse | Partially implemented: sector `.base` and `.data` files, prefab descriptors, road look, lane type, country, prefab model and traffic rule definitions |
 | 4. Model | Partially implemented: roads, nodes, their connections, lanes and prefabs |
-| 5. Geometry | Partially implemented: evidence levels, an estimated road curve with length check, bounds and projection; lane positions are unavailable |
+| 5. Geometry | Partially implemented: evidence levels, an estimated road curve with length check, bounds and projection; estimated lane centres per road look for ATS; lane widths are unavailable |
 | 6. Network | Partially implemented: road-to-road connections, candidate lane transitions, movements through junctions, a navigation graph with route search |
 | 7. Package | Implemented for schema 1: manifest, geometry file, optional navigation file, validating reader, grid index |
 

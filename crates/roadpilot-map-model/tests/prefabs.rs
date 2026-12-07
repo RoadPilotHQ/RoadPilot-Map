@@ -76,14 +76,17 @@ fn definition() -> PrefabDefinition {
         model: "prefab.x".to_owned(),
         nodes: vec![
             PrefabDefinitionNode {
+                position: [0.0; 3],
                 input_slots: slots(Some(0)),
                 output_slots: slots(Some(3)),
             },
             PrefabDefinitionNode {
+                position: [0.0; 3],
                 input_slots: slots(Some(2)),
                 output_slots: slots(Some(1)),
             },
             PrefabDefinitionNode {
+                position: [0.0; 3],
                 input_slots: slots(None),
                 output_slots: slots(None),
             },

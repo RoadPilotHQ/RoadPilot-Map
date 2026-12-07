@@ -37,8 +37,9 @@ pub use package::{MapPackage, PackageError, RoadHit, read_manifest, verify_files
 pub use read::{GeometryData, MAX_CURVE_EXTENT, ReadError, read_geometry};
 pub use records::{
     ArmLinkRecord, ArmRecord, ConnectionRecord, ConnectionStatus, CurveRecord, JunctionRecord,
-    LaneDirectionRecord, LaneRecord, LaneRef, LanesRecord, LinkRecord, MovementRecord, NodeRecord,
-    PrefabCurveRecord, PrefabModelRecord, RoadRecord, Side, TrafficSideRecord, lane_id,
+    LaneCentreRecord, LaneDirectionRecord, LaneRecord, LaneRef, LanesRecord, LinkRecord,
+    MovementRecord, NodeRecord, PrefabCurveRecord, PrefabModelRecord, RoadRecord, Side,
+    TrafficSideRecord, lane_id,
 };
 pub use roadpilot_map_model::{PrefabCurveShape, Quality};
 pub use spatial::{Candidate, MAX_CELLS_PER_BOX, SpatialError, SpatialIndex};
@@ -58,7 +59,7 @@ pub const SCHEMA_MAJOR: u32 = 1;
 
 /// The schema minor version this version writes. A reader accepts any minor
 /// version of its major version.
-pub const SCHEMA_MINOR: u32 = 1;
+pub const SCHEMA_MINOR: u32 = 2;
 
 /// Positions are integers in 1/256 world units.
 pub const POSITION_SCALE: u32 = 256;

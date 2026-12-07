@@ -1,6 +1,6 @@
 # Map package (schema 1)
 
-Status: **implemented** (Phase 1, Step 8; schema 1.1 adds [prefab curve geometry](#prefab-model-t--prefab_model)) in `crates/roadpilot-map-package` (format, writer, validating reader, spatial index), `crates/roadpilot-map-geometry` (road curve and evidence levels) and `crates/roadpilot-map` (`write_package`, `check_package`). CLI commands: `build-package` and `check-package`. Decision record: [ADR 0002](../adr/0002-map-package-format-and-versioning.md).
+Status: **implemented** (Phase 1, Step 8; schema 1.1 adds [prefab curve geometry](#prefab-model-t--prefab_model), schema 1.2 [estimated lane centres](#lane-centres-schema-12)) in `crates/roadpilot-map-package` (format, writer, validating reader, spatial index), `crates/roadpilot-map-geometry` (road curve and evidence levels) and `crates/roadpilot-map` (`write_package`, `check_package`). CLI commands: `build-package` and `check-package`. Decision record: [ADR 0002](../adr/0002-map-package-format-and-versioning.md).
 
 This document is the specification. A program in any language can read a package without any RoadPilot-Map code. The package is the data boundary between RoadPilot-Map and RoadPilot (map display, map matching, route planning).
 
@@ -14,7 +14,7 @@ Read [Evidence levels](#evidence-levels) and [Limitations](#limitations) before 
 | Manifest format | `roadpilot-map-package`, one JSON object in one line |
 | Geometry format | `roadpilot-map-geometry`, JSON Lines |
 | Navigation format | `roadpilot-map-navigation-graph`, JSON Lines, **unchanged**, see [Navigation graph export](../navigation/navigation-export.md) |
-| Schema version | `1.0` (`major` 1, `minor` 0) |
+| Schema version | `1.2` (`major` 1, `minor` 2) |
 | Encoding | UTF-8, `\n` line ends |
 | One package per | game (`ets2` or `ats`) |
 | Determinism | The same models give the same bytes. No file contains a time stamp. |
@@ -72,8 +72,10 @@ A reader must ignore files it does not know. Only the files listed in the manife
 ```json
 {"node_position":"confirmed",
  "curve":{"model":"hermite_stored_length","quality":"estimated","length_tolerance":0.001},
- "lane_position":"unavailable"}
+ "lane_position":"estimated"}
 ```
+
+`lane_position` is `estimated` if at least one lane has a [centre](#lane-centres-schema-12), otherwise `unavailable` (always so for ETS2 and before schema 1.2). It is never `confirmed`.
 
 ### Versions
 
@@ -95,7 +97,7 @@ All UIDs are lower-case hexadecimal strings without prefix (see [Identifiers](#i
 
 ### Header
 
-`{"t":"header","format":"roadpilot-map-geometry","schema_version":{"major":1,"minor":1},"counts":{"nodes":N,"roads":N,"junctions":N,"connections":N,"prefab_models":N}}`
+`{"t":"header","format":"roadpilot-map-geometry","schema_version":{"major":1,"minor":2},"counts":{"nodes":N,"roads":N,"junctions":N,"connections":N,"prefab_models":N}}`
 
 `prefab_models` is optional (schema 1.1). It is absent if the file has no `prefab_model` record. The manifest's `counts` object does not name it.
 
@@ -131,9 +133,23 @@ All UIDs are lower-case hexadecimal strings without prefix (see [Identifiers](#i
 | `direction` | `forward` (start to end), `backward`, or `null` if the traffic side is unknown. The rule behind it is measured, not confirmed (NV1) |
 | `offset` | The stored offset pair `[a, b]` or `null`. Unit and meaning unknown (LM3) |
 | `width` | Always `null`: no lane width is stored |
-| `geometry` | Evidence level of the lane's position data. `unavailable` in schema 1.0 |
+| `geometry` | Evidence level of the lane's position data: `estimated` with a `center_offset`, otherwise `unavailable` |
+| `center_offset` | Optional (schema 1.2): the estimated [lane centre](#lane-centres-schema-12). Absent if there is none |
+| `center_offset_template_checked` | Present exactly with `center_offset`: `true` if the road template gives the same position |
 
 The stable id of a lane is the text `<road uid>:<l|r><index>`, for example `25249798d2000001:r0` (`roadpilot_map_package::lane_id`).
+
+### Lane centres (schema 1.2)
+
+`center_offset` is the signed horizontal distance of the lane centre from the road's node curve, in world units, **positive to the right of the stored road direction** (start to end node). It is measured across the curve's tangent at each point: for a horizontal unit tangent `(tx, tz)` the right-hand direction is `(-tz, tx)` in `(x, z)`. It is independent of `side` and `direction`: a lane of the `right` side can have a negative offset (one-way roads).
+
+- It is an **estimate**, derived per road look, see [SCS lane model](scs-lane-model.md#lane-centres). It is not validated against the game world and is not a basis for steering.
+- It says where the centre is, not how wide the lane is. `width` stays `null`; do not assume one, and do not derive boundaries from a default.
+- It applies along the road item. It says nothing about transitions between looks, lane drops, merges or junctions.
+- A lane without the field has **no** known position. Never read it as zero.
+- ATS only. ETS2 packages have no lane centres.
+
+A reader rejects a `center_offset` whose lane is not `estimated`, that is not a finite number within ±1000, or that has no `center_offset_template_checked`, and a manifest whose `lane_position` does not fit the lanes.
 
 `curve` is one of:
 
@@ -222,11 +238,11 @@ A record exists for every model that has at least one `resolved` junction. A mod
 
 Every geometric value has one of three levels:
 
-| Level | Meaning | Examples (schema 1.0) |
+| Level | Meaning | Examples |
 |---|---|---|
 | `confirmed` | Established by the game data itself | Node positions; the stored road length; the quaternion as stored; the stored values of prefab curves (as stored, in their local frame; their interpretation is not confirmed) |
-| `estimated` | Derived with a model that is only empirically supported | The curve between two nodes |
-| `unavailable` | Not known; no value is given and none may be assumed | Lane positions and widths |
+| `estimated` | Derived with a model that is only empirically supported | The curve between two nodes; lane centres |
+| `unavailable` | Not known; no value is given and none may be assumed | Lane widths; lane positions without a `center_offset` |
 
 Rules for consumers:
 
@@ -340,7 +356,8 @@ The codes in the manifest's `limitations` array:
 
 | Code | Meaning |
 |---|---|
-| `lane_positions_are_unavailable` | No lane has a position. No lane width is stored (LM3) |
+| `lane_positions_are_unavailable` | No lane has a position (ETS2, or no look had enough evidence) |
+| `lane_positions_are_estimated_and_incomplete` | Replaces the code above when lanes have a `center_offset` (schema 1.2). The values are estimates and some lanes have none |
 | `lane_widths_are_not_stored` | `width` is `null` for every lane |
 | `prefab_curves_are_local_and_not_placed` | Prefab curves are in the local frame of their model. The package gives no way to place them in the world (schema 1.1) |
 | `road_curve_is_estimated` | The curve between two nodes is a model (G1); about 0.5 % of the roads do not even reproduce the stored length |

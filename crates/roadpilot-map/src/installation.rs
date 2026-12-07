@@ -6,14 +6,19 @@
 //! country, prefab model and traffic rule definitions, and the prefab
 //! descriptors that the used prefab models reference.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use roadpilot_map_archive::Archive;
+use roadpilot_map_formats::mat::parse_mat;
 use roadpilot_map_formats::parse_base;
+use roadpilot_map_formats::pmd::parse_pmd;
+use roadpilot_map_formats::pmg::parse_pmg;
 use roadpilot_map_formats::sii::{SiiUnit, parse_sii};
 use roadpilot_map_model::{LaneNetwork, NavigationGraph, PrefabNetwork, RoadNetwork};
 
+use crate::lane_centres::{LanePositions, TemplateLook, TemplateSection, template_centres};
 use crate::{
     LaneDefinitions, PrefabDefinitions, build_lane_network, build_prefab_network,
     build_road_network,
@@ -91,6 +96,10 @@ pub struct InstallationModel {
     pub lanes: LaneNetwork,
     pub prefabs: PrefabNetwork,
     pub graph: NavigationGraph,
+    /// Lane positions read from the road templates, by road look name, for
+    /// the looks whose template could be interpreted (ATS only). They only
+    /// check the positions derived from prefabs.
+    pub template_lanes: BTreeMap<String, LanePositions>,
     /// File names of the archives that were opened, in the order they were
     /// read.
     pub archives: Vec<String>,
@@ -233,8 +242,14 @@ pub fn load_installation(dir: &Path, game: Game) -> Result<InstallationModel, In
     let graph = NavigationGraph::build(&network, &lanes, &prefabs)
         .map_err(|e| processing("navigation graph", e))?;
 
+    let template_lanes = match game {
+        Game::Ats => template_lanes(&archives, &units),
+        Game::Ets2 => BTreeMap::new(),
+    };
+
     Ok(InstallationModel {
         game,
+        template_lanes,
         network,
         lanes,
         prefabs,
@@ -242,6 +257,126 @@ pub fn load_installation(dir: &Path, game: Game) -> Result<InstallationModel, In
         archives: archives.into_iter().map(|(n, _)| n).collect(),
         skipped_archives,
     })
+}
+
+fn template_look(unit: &SiiUnit) -> Option<TemplateLook> {
+    let number = |key: &str| -> Option<Option<f64>> {
+        match unit.value(key) {
+            None => Some(None),
+            Some(v) => v.trim().parse().ok().map(Some),
+        }
+    };
+    let path = |key: &str| {
+        let value = unit.value(key)?.trim().trim_matches('"');
+        Some(value.trim_start_matches('/').to_owned())
+    };
+    // An unreadable number makes the whole template unusable, not zero.
+    Some(TemplateLook {
+        lanes_left: unit.values("lanes_left").len(),
+        lanes_right: unit.values("lanes_right").len(),
+        road_offset: number("road_offset")?.unwrap_or(0.0),
+        shoulder_left: number("shoulder_space_left")?,
+        shoulder_right: number("shoulder_space_right")?,
+        template_left: path("template_left"),
+        template_right: path("template_right"),
+        repeats: unit.value("template_repeat").is_some(),
+    })
+}
+
+/// Where narrow groups of marking vertices lie across a template.
+fn marking_centres(mut xs: Vec<f64>) -> Vec<f64> {
+    /// Vertices closer than this belong to one marking.
+    const GAP: f64 = 0.2;
+    /// A wider group is not a single line.
+    const WIDEST: f64 = 0.5;
+    xs.sort_by(f64::total_cmp);
+    let mut centres = Vec::new();
+    let mut rest = xs.as_slice();
+    while let Some(&first) = rest.first() {
+        let len = 1 + rest.windows(2).take_while(|w| w[1] - w[0] <= GAP).count();
+        let last = rest[len - 1];
+        if last - first <= WIDEST {
+            centres.push(0.5 * (first + last));
+        }
+        rest = &rest[len..];
+    }
+    centres
+}
+
+/// The road surface edges and line markings of one template (`.pmd` path).
+/// Surfaces are non-decal pieces with the substance `road`, markings decal
+/// pieces with a texture whose path contains `line`.
+fn template_section(archives: &[(String, Archive)], path: &str) -> Option<TemplateSection> {
+    // The last archive (in name order) that has a file wins.
+    let read = |p: &str| archives.iter().rev().find_map(|(_, a)| a.read_file(p).ok());
+    let descriptor = parse_pmd(&read(path)?).ok()?;
+    let mesh_path = format!("{}.pmg", path.strip_suffix(".pmd")?);
+    let mesh = archives
+        .iter()
+        .rev()
+        .find_map(|(_, a)| a.read_primary_record(&mesh_path).ok())?;
+    let mesh = parse_pmg(&mesh).ok()?;
+    let materials = descriptor.materials.first()?;
+    let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut marking_x = Vec::new();
+    for piece in &mesh.pieces {
+        let Some(material) = materials
+            .get(usize::try_from(piece.material).ok()?)
+            .and_then(|m| read(m.trim_start_matches('/')))
+            .and_then(|bytes| parse_mat(&bytes).ok())
+        else {
+            continue;
+        };
+        let xs = piece.positions.iter().map(|v| f64::from(v[0]));
+        let decal = material.effect.contains("decal");
+        let line = material
+            .textures
+            .iter()
+            .any(|t| t.source.as_ref().is_some_and(|s| s.contains("line")));
+        if decal && line {
+            // One group per piece, so markings of two variants stay apart.
+            marking_x.extend(marking_centres(xs.collect()));
+        } else if !decal && material.substance.as_deref() == Some("road") {
+            for x in xs {
+                min = min.min(x);
+                max = max.max(x);
+            }
+        }
+    }
+    (min < max).then_some(TemplateSection {
+        surface_min: min,
+        surface_max: max,
+        markings: marking_x,
+    })
+}
+
+fn template_lanes(
+    archives: &[(String, Archive)],
+    units: &[SiiUnit],
+) -> BTreeMap<String, LanePositions> {
+    let mut sections: BTreeMap<String, Option<TemplateSection>> = BTreeMap::new();
+    let looks: Vec<(String, TemplateLook)> = units
+        .iter()
+        .filter(|u| u.class == "road_look")
+        .filter_map(|u| Some((u.name.clone(), template_look(u)?)))
+        .collect();
+    for (_, look) in &looks {
+        for path in [&look.template_left, &look.template_right]
+            .into_iter()
+            .flatten()
+        {
+            sections
+                .entry(path.clone())
+                .or_insert_with(|| template_section(archives, path));
+        }
+    }
+    looks
+        .into_iter()
+        .filter_map(|(name, look)| {
+            let positions = template_centres(&look, |p| sections.get(p).and_then(Clone::clone))?;
+            Some((name, positions))
+        })
+        .collect()
 }
 
 /// The template of every road look that has one: look name (`road.<name>`)

@@ -85,6 +85,7 @@ fn definition(model: &str, d: &PrefabDescriptor, defs: &PrefabDefinitions) -> Pr
             .nodes
             .iter()
             .map(|n| PrefabDefinitionNode {
+                position: n.position,
                 input_slots: n.input_slots,
                 output_slots: n.output_slots,
             })

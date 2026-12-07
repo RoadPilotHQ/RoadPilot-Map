@@ -318,6 +318,10 @@ fn run_build_package(args: &[String]) -> ExitCode {
                 roadpilot_map::geometry::LENGTH_TOLERANCE * 100.0
             );
             println!(
+                "Lane centres (estimated): {} of {} lanes, {} road looks accepted, rejected: {:?}",
+                stats.lanes_with_center, c.lanes, stats.looks_with_center, stats.looks_rejected
+            );
+            println!(
                 "Content id: {:x}. The package is derived from game data for local use only; do not share it.",
                 stats.content_id
             );

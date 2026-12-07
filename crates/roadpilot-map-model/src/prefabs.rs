@@ -44,8 +44,10 @@ pub enum RuleRef {
 }
 
 /// A node of a prefab definition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PrefabDefinitionNode {
+    /// Local position in the descriptor frame.
+    pub position: [f32; 3],
     /// Curves that start here: lanes entering the prefab.
     pub input_slots: [Option<u16>; PREFAB_LANE_SLOTS],
     /// Curves that end here: lanes leaving the prefab.

@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use roadpilot_map_model::Quality;
+
 use crate::checksum::Fnv64;
 use crate::json::{self, Json};
 use crate::{FORMAT_NAME, POSITION_SCALE, SCHEMA_MAJOR};
@@ -60,6 +62,9 @@ pub struct Manifest {
     pub curve_model: String,
     /// Relative tolerance of `length_consistent` in road curves.
     pub length_tolerance: f64,
+    /// Evidence level of lane positions: `Estimated` if any lane of the
+    /// package has a centre (schema 1.2), otherwise `Unavailable`.
+    pub lane_position: Quality,
     /// Cell size, in world units, the spatial index of readers uses.
     pub spatial_cell_size: f64,
     /// Codes of known limitations of the data.
@@ -188,7 +193,17 @@ impl Manifest {
         if !json::push_f64(&mut o, self.length_tolerance) {
             return Err("length tolerance is not finite".to_owned());
         }
-        o.push_str("},\"lane_position\":\"unavailable\"},\"spatial_index\":{\"kind\":\"uniform_grid\",\"cell_size\":");
+        if !matches!(
+            self.lane_position,
+            Quality::Estimated | Quality::Unavailable
+        ) {
+            return Err("lane positions are never confirmed".to_owned());
+        }
+        let _ = write!(
+            o,
+            "}},\"lane_position\":\"{}\"}},\"spatial_index\":{{\"kind\":\"uniform_grid\",\"cell_size\":",
+            self.lane_position.as_str()
+        );
         if !json::push_f64(&mut o, self.spatial_cell_size) {
             return Err("cell size is not finite".to_owned());
         }
@@ -314,6 +329,11 @@ impl Manifest {
             },
             curve_model: str_field(curve, "model")?.to_owned(),
             length_tolerance: num(curve, "length_tolerance")?,
+            lane_position: match str_field(models, "lane_position")? {
+                "unavailable" => Quality::Unavailable,
+                "estimated" => Quality::Estimated,
+                other => return Err(invalid(format!("unsupported lane_position {other:?}"))),
+            },
             spatial_cell_size: num(spatial, "cell_size")?,
             limitations: req(&v, "limitations")?
                 .as_array()
@@ -438,6 +458,7 @@ mod tests {
             curve_model: "hermite_stored_length".to_owned(),
             length_tolerance: 0.001,
             spatial_cell_size: DEFAULT_SPATIAL_CELL_SIZE,
+            lane_position: Quality::Unavailable,
             limitations: vec!["lane_positions_are_unavailable".to_owned()],
             files: vec![FileEntry {
                 name: "geometry.jsonl".to_owned(),

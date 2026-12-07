@@ -10,9 +10,9 @@
 //! look, lane type and country definitions ([`build_lane_network`]).
 //! Prefabs (junctions and other road pieces) with their stored internal lane
 //! movements come from the prefab models and their `.ppd` descriptors
-//! ([`build_prefab_network`]). Lane geometry and the map package are added
-//! in later steps,
-//! as described in `docs/architecture/`.
+//! ([`build_prefab_network`]). Estimated lane centres per road look come
+//! from the prefab lane slots ([`derive_lane_centres`]). The map package is
+//! described in `docs/formats/map-package.md`.
 //!
 //! The parser and model crates are re-exported as [`formats`] and [`model`].
 //!
@@ -25,6 +25,7 @@
 pub mod dev;
 pub mod export;
 mod installation;
+mod lane_centres;
 mod lanes;
 pub mod measurement_sheet;
 mod package;
@@ -35,6 +36,10 @@ pub mod validation;
 
 pub use installation::{
     Game, InstallationError, InstallationModel, load_installation, road_look_templates,
+};
+pub use lane_centres::{
+    LaneCentreIssue, LanePositions, LookCentres, LookKey, MIN_AGREEMENT_PERCENT, MIN_ARMS,
+    MIN_MODELS, TemplateLook, TemplateSection, derive_lane_centres, template_centres,
 };
 pub use lanes::{DefinitionsError, LaneBuildError, LaneDefinitions, build_lane_network};
 pub use package::{

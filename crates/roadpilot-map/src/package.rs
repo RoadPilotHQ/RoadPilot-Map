@@ -8,6 +8,7 @@
 //! a temporary folder next to the target, and moves the folder into place
 //! only when everything was written.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufReader};
@@ -22,20 +23,21 @@ use roadpilot_map_model::{
 use roadpilot_map_package as pkg;
 use roadpilot_map_package::{
     ArmLinkRecord, ArmRecord, ConnectionRecord, ConnectionStatus, Counts, CurveRecord, FileEntry,
-    GeometryCounts, HashingWriter, JunctionRecord, LaneDirectionRecord, LaneRecord, LanesRecord,
-    LinkRecord, Manifest, MapPackage, MovementRecord, NodeRecord, PackageError, PrefabCurveRecord,
-    PrefabModelRecord, RoadRecord, Side, TrafficSideRecord,
+    GeometryCounts, HashingWriter, JunctionRecord, LaneCentreRecord, LaneDirectionRecord,
+    LaneRecord, LanesRecord, LinkRecord, Manifest, MapPackage, MovementRecord, NodeRecord,
+    PackageError, PrefabCurveRecord, PrefabModelRecord, RoadRecord, Side, TrafficSideRecord,
 };
 
 use crate::export::{
     self, CheckError, ExportInput, ExportMetadata, ExportRecord, KNOWN_LIMITATIONS,
 };
-use crate::installation::InstallationModel;
+use crate::installation::{Game, InstallationModel};
+use crate::lane_centres::{LaneCentreIssue, LookCentres, LookKey, derive_lane_centres};
 
 /// Revision of the generation logic. Increase it when the same game data
 /// would give different package content, for example after a change of the
 /// curve model, so that consumers can discard cached packages.
-pub const CONTENT_REVISION: u32 = 2;
+pub const CONTENT_REVISION: u32 = 3;
 
 /// Known limitations of the package data. See the specification.
 pub const PACKAGE_LIMITATIONS: [&str; 9] = [
@@ -49,6 +51,12 @@ pub const PACKAGE_LIMITATIONS: [&str; 9] = [
     "roads_without_known_traffic_side_have_no_lane_directions",
     "identifiers_are_not_stable_across_game_versions",
 ];
+
+/// The limitation code that replaces `lane_positions_are_unavailable` in a
+/// package with lane centres.
+const ESTIMATED_LANE_POSITIONS: &str = "lane_positions_are_estimated_and_incomplete";
+
+type Centres = BTreeMap<LookKey, Result<LookCentres, LaneCentreIssue>>;
 
 /// Options for [`write_package`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +85,12 @@ pub struct PackageStats {
     /// Roads whose estimated curve length agrees with the stored length
     /// within the tolerance.
     pub roads_length_consistent: u64,
+    /// Lanes with an estimated centre.
+    pub lanes_with_center: u64,
+    /// Road looks with prefab evidence whose centres were accepted, and
+    /// those left without, by reason.
+    pub looks_with_center: u64,
+    pub looks_rejected: BTreeMap<String, u64>,
     pub geometry_bytes: u64,
     pub navigation_bytes: Option<u64>,
     pub content_id: u64,
@@ -182,13 +196,37 @@ fn lane_issue_code(issue: &LaneIssue) -> &'static str {
     }
 }
 
-fn lanes_record(lanes: Option<&roadpilot_map_model::RoadLanes>) -> LanesRecord {
+/// The centres of a road's look. None for a road whose side convention is in
+/// doubt: left-hand traffic is not covered, and neither is a look that
+/// contradicts the traffic side of its country.
+fn road_centres<'a>(
+    lanes: &roadpilot_map_model::RoadLanes,
+    centres: &'a Centres,
+) -> Option<&'a LookCentres> {
+    if matches!(
+        lanes.traffic_side,
+        TrafficSideState::Known(TrafficSide::Left)
+            | TrafficSideState::Unknown(TrafficSideIssue::LookConflict)
+    ) {
+        return None;
+    }
+    let count = |side| lanes.lanes().iter().filter(|l| l.id.side == side).count();
+    let key = (
+        lanes.look.clone(),
+        count(RoadSide::Left),
+        count(RoadSide::Right),
+    );
+    centres.get(&key)?.as_ref().ok()
+}
+
+fn lanes_record(lanes: Option<&roadpilot_map_model::RoadLanes>, centres: &Centres) -> LanesRecord {
     let Some(lanes) = lanes else {
         return LanesRecord::Unresolved("no_lane_data".to_owned());
     };
     match &lanes.config {
         LaneConfig::Unresolved(issue) => LanesRecord::Unresolved(lane_issue_code(issue).to_owned()),
         LaneConfig::Resolved(list) => {
+            let look = road_centres(lanes, centres);
             let mut records: Vec<LaneRecord> = list
                 .iter()
                 .map(|l| {
@@ -196,6 +234,16 @@ fn lanes_record(lanes: Option<&roadpilot_map_model::RoadLanes>) -> LanesRecord {
                         LaneType::Known(t) => (t.clone(), true),
                         LaneType::Uncertain(t) => (t.clone(), false),
                     };
+                    let center = look.and_then(|c| {
+                        let side = match l.id.side {
+                            RoadSide::Left => &c.positions.left,
+                            RoadSide::Right => &c.positions.right,
+                        };
+                        Some(LaneCentreRecord {
+                            offset: *side.get(usize::from(l.id.index))?,
+                            template_checked: c.template_checked,
+                        })
+                    });
                     LaneRecord {
                         side: side_record(l.id.side),
                         index: l.id.index,
@@ -206,8 +254,14 @@ fn lanes_record(lanes: Option<&roadpilot_map_model::RoadLanes>) -> LanesRecord {
                             LaneDirection::Backward => LaneDirectionRecord::Backward,
                         }),
                         offset: l.offset.map(|o| [f64::from(o.first), f64::from(o.second)]),
-                        // No lane width is stored, so no lane position exists.
-                        geometry: roadpilot_map_model::Quality::Unavailable,
+                        // No lane width is stored; a position exists only as
+                        // an estimated centre.
+                        geometry: if center.is_some() {
+                            roadpilot_map_model::Quality::Estimated
+                        } else {
+                            roadpilot_map_model::Quality::Unavailable
+                        },
+                        center,
                     }
                 })
                 .collect();
@@ -485,10 +539,16 @@ pub fn check_package_output(
 /// The limitation codes of a package: its own, plus those of the navigation
 /// file if it is included (without `curve_geometry_is_not_exported`, which the
 /// package's `curve` object replaces). Each code appears once.
-fn limitations(include_navigation: bool) -> Vec<String> {
+fn limitations(include_navigation: bool, has_centres: bool) -> Vec<String> {
     let mut codes: Vec<String> = PACKAGE_LIMITATIONS
         .iter()
-        .map(|l| (*l).to_owned())
+        .map(|l| {
+            if has_centres && *l == "lane_positions_are_unavailable" {
+                ESTIMATED_LANE_POSITIONS.to_owned()
+            } else {
+                (*l).to_owned()
+            }
+        })
         .collect();
     if include_navigation {
         for l in KNOWN_LIMITATIONS {
@@ -518,7 +578,14 @@ fn write_files(
         forward: link_record(n.forward),
     });
 
+    // Lane centres are derived for ATS only.
+    let centres = match model.game {
+        Game::Ats => derive_lane_centres(network, lanes, prefabs, &model.template_lanes),
+        Game::Ets2 => Centres::new(),
+    };
+
     // Statistics are gathered while the roads stream by.
+    let mut lanes_with_center = 0u64;
     let mut with_curve = 0u64;
     let mut consistent = 0u64;
     let roads = network.roads().map(|r| {
@@ -540,7 +607,13 @@ fn write_files(
                 || TrafficSideRecord::Unknown("no_lane_data".to_owned()),
                 |l| traffic_side_record(&l.traffic_side),
             ),
-            lanes: lanes_record(road_lanes),
+            lanes: {
+                let record = lanes_record(road_lanes, &centres);
+                if let LanesRecord::Resolved(list) = &record {
+                    lanes_with_center += list.iter().filter(|l| l.center.is_some()).count() as u64;
+                }
+                record
+            },
             curve,
         }
     });
@@ -617,8 +690,13 @@ fn write_files(
         },
         curve_model: TANGENT_MODEL.to_owned(),
         length_tolerance: LENGTH_TOLERANCE,
+        lane_position: if lanes_with_center > 0 {
+            roadpilot_map_model::Quality::Estimated
+        } else {
+            roadpilot_map_model::Quality::Unavailable
+        },
         spatial_cell_size: pkg::DEFAULT_SPATIAL_CELL_SIZE,
-        limitations: limitations(options.include_navigation),
+        limitations: limitations(options.include_navigation, lanes_with_center > 0),
         files,
     };
     let content_id = manifest.content_id();
@@ -627,7 +705,19 @@ fn write_files(
         .map_err(PackageWriteError::Inconsistent)?;
     fs::write(dir.join(pkg::MANIFEST_FILE), text)?;
 
+    let mut looks_with_center = 0u64;
+    let mut looks_rejected: BTreeMap<String, u64> = BTreeMap::new();
+    for result in centres.values() {
+        match result {
+            Ok(_) => looks_with_center += 1,
+            Err(issue) => *looks_rejected.entry(format!("{issue:?}")).or_default() += 1,
+        }
+    }
+
     Ok(PackageStats {
+        lanes_with_center,
+        looks_with_center,
+        looks_rejected,
         counts: manifest.counts,
         roads_with_curve: with_curve,
         roads_length_consistent: consistent,

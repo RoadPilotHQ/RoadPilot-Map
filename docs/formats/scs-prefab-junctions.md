@@ -281,7 +281,7 @@ Signal phases, timing and the current state are runtime information. They are no
 |---|---|
 | `PrefabId` | Prefab item UID |
 | `PrefabCurveShape` | The stored start, end, rotations and length of a curve, local to the descriptor. Exported by the [map package](map-package.md#prefab-model-t--prefab_model) (schema 1.1) |
-| `PrefabDefinition`, `PrefabDefinitionNode`, `PrefabCurve`, `PrefabSemaphore`, `RuleRef` | A prefab definition, per model name |
+| `PrefabDefinition`, `PrefabDefinitionNode`, `PrefabCurve`, `PrefabSemaphore`, `RuleRef` | A prefab definition, per model name; a node keeps its local position and lane slots |
 | `PrefabInstance`, `PrefabResolution` | A placed prefab, its origin and node mapping (`definition_node`, `instance_node`), or why it is not resolved |
 | `PrefabArm`, `ArmLink` | One prefab node and what is attached to it |
 | `PrefabMovement` | A confirmed internal path from an input slot to an output slot, with its traffic rules |

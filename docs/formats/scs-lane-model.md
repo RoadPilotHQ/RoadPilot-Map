@@ -6,7 +6,7 @@ Status: **implemented** (Phase 1, Step 4B):
 - `crates/roadpilot-map-model`: lane types (`lanes`),
 - `crates/roadpilot-map`: `LaneDefinitions` and `build_lane_network`.
 
-It builds on [SCS road geometry](scs-road-geometry.md) and [SCS sector format](scs-sector-format.md). Lane geometry and traffic rules are not part of this step. The navigation graph that uses the lanes is described in [Navigation graph](../navigation/navigation-graph.md). Junctions (prefabs) and lane movements through them are described in [SCS prefabs and junctions](scs-prefab-junctions.md) (Step 5).
+It builds on [SCS road geometry](scs-road-geometry.md) and [SCS sector format](scs-sector-format.md). Traffic rules are not part of this step; estimated lane positions are described under [Lane centres](#lane-centres). The navigation graph that uses the lanes is described in [Navigation graph](../navigation/navigation-graph.md). Junctions (prefabs) and lane movements through them are described in [SCS prefabs and junctions](scs-prefab-junctions.md) (Step 5).
 
 ATS was updated by the game launcher after this step. The ATS figures below come from the previous version; the current version differs slightly (for example 224,868 roads and 212 road looks).
 
@@ -77,13 +77,71 @@ Template looks take their geometry from a 3D model template (`template_right`, a
 
 ### Lane geometry (Step 8)
 
-Lane positions are **unavailable**. A lane centre line needs a lane width and the position of the road axis relative to the node curve; neither is known (LM3), and the curve itself is only estimated (G1). Therefore:
+At Step 8, lane positions were unavailable: a lane centre line from the road look needs a lane width and the position of the road axis relative to the node curve, and neither is stored (LM3). Since schema 1.2, ATS packages carry an estimated centre per lane from other sources, see [Lane centres](#lane-centres).
 
-- The map package marks every lane `geometry: unavailable` and `width: null` ([Map package](map-package.md)).
+- The map package keeps `width: null`; a lane without a derived centre stays `geometry: unavailable` ([Map package](map-package.md)).
 - `roadpilot_map_geometry::lane_centerline` exists for callers who supply all assumptions explicitly (`LaneAssumptions`: width, order, axis offset). There are no defaults. Its result is `estimated`, never `confirmed`, and `Quality::is_suitable_for_active_steering` is false for it.
 - The stored offsets are kept as they are (`StoredLaneOffset`). They are **not** used to compute positions, because their meaning is unknown.
 
 A lane departure warning still needs reliable width and position evidence. Road-look templates reference `.pmd` descriptors, while the model geometry is stored in paired `.pmg` files. Step 9 reads the `.pmg` vertex positions (not the `.pmd`) and finds a plausible 4.5-unit lane pitch for part of the roads, which is a derived, not a confirmed value ([SCS road templates](scs-road-templates.md)). Widths and the road-axis offset must still be established. Even with those values, the estimated road curve is not yet suitable evidence for active steering.
+
+## Lane centres
+
+Implemented for **ATS** in `roadpilot_map::derive_lane_centres`. A lane centre is a signed lateral offset from the node curve, positive to the right of the stored road direction. It is **estimated**.
+
+### Source 1: prefab lane slots (the exported values)
+
+Where a road meets a prefab, the descriptor stores where each lane starts (input slot) or ends (output slot) on the cross line of the node ([prefabs](scs-prefab-junctions.md#node-104-bytes)).
+
+1. The descriptor nodes are placed on the instance nodes by a horizontal rotation and translation with the mapping `(i + origin) % n`. Instances with one node, or with a node more than 0.1 units off, are not used.
+2. For each road arm, every slot end is measured across the road at the road node. An arm counts only if the traffic side is known, the number of used input and output slots equals the number of road lanes in each direction, every slot end is within 0.1 units of the cross line, and the lanes of a side are at least 1 unit apart.
+3. The lanes of one side are ordered by position: index 0 is nearest the road centre, so positions ascend on the right side and descend on the left side. That the definition order is centre-to-border is documented for ETS2 and **inferred** for ATS; if it were wrong, lane indices would be mirrored but the set of positions would not change.
+4. Arms are grouped by road look and lane counts. The result per lane is the median.
+
+A look gets values only if all of these hold. Otherwise it has none; nothing is taken over from a similar look.
+
+| Criterion | Value |
+|---|---|
+| Usable arms | at least 5 (`MIN_ARMS`) |
+| Arms within 0.1 units of the median on every lane | at least 95 % (`MIN_AGREEMENT_PERCENT`) |
+| Left lanes lie left of right lanes | required |
+| Template, where it can be interpreted | must agree within 0.1 units |
+| Different prefab models | at least 2 (`MIN_MODELS`) unless the template agrees, because arms of one model repeat one descriptor |
+
+### Source 2: road templates (the cross-check)
+
+Independent of any prefab data (`roadpilot_map::template_centres`): the outer x of the road surface meshes (non-decal pieces with the substance `road`), `shoulder_space_left/right` and `road_offset` of the look.
+
+- A look with lanes and a template on both sides: each half runs from template x = 0 to `outer x - shoulder_space`, shifted outwards by `road_offset`.
+- Any other look: one cross-section from `min x + shoulder_space_left` to `max x - shoulder_space_right`. Looks with a `road_offset` are not interpreted this way.
+- The lanes are equally wide, and a **line marking must lie on every one of their boundaries** (decal pieces whose texture path contains `line`). Widths outside 2 to 8 units, looks with `template_repeat` and missing values are not interpreted.
+
+Template x is read as positive to the right of the road. Measured on the installation below: with this reading no look contradicts the prefab slots, while the mirrored reading would contradict 26 accepted looks.
+
+### Measured result
+
+One local ATS installation (224,868 roads, 470,073 lanes), opt-in test `crates/roadpilot-map/tests/real_lane_centres.rs`:
+
+| Road looks with prefab evidence (168) | Looks | Roads |
+|---|---:|---:|
+| Accepted, template agrees | 70 | 155,194 |
+| Accepted, template not interpretable (`center_offset_template_checked: false`) | 70 | 64,511 |
+| Rejected: too few arms | 25 | 418 |
+| Rejected: arms disagree | 2 | 1,700 |
+| Rejected: one prefab model and no template check | 1 | 310 |
+
+Coverage: 219,705 of 224,868 roads (97.70 %) and 462,638 of 470,073 lanes (98.4 %) have a centre. These are shares of one dataset, not probabilities of being right: the accuracy in the game has not been independently validated.
+
+The pinned reader of RoadPilot (`77e6094`) opens a package with centres; the opt-in test `the_pinned_reader_opens_a_package_with_centres` in `crates/roadpilot-map/tests/lane_centres.rs` repeats that check.
+
+### What is not established
+
+- No independent in-game measurement confirms any position, so the values stay `estimated`.
+- Both sources come from the same game data. Agreement shows consistency, not accuracy in the game.
+- A value is a property of the look. Whether single roads are shifted (undecoded road fields, G3), and how positions change where two looks meet, is unknown.
+- Two-node prefabs cannot be told apart from their mirrored mapping by distance (PJ9). A wrong mapping would appear as disagreement between arms.
+- Roads with left-hand traffic or with a look that contradicts its country get no values. Roads without a known traffic side get the values of their look, but give no evidence.
+- No lane width follows. Junction lane continuity is not covered.
 
 ## Driving direction
 

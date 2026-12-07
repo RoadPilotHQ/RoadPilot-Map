@@ -166,6 +166,10 @@ Lane width study (unchanged by the `.pmd` decoding):
 
 **Conclusion:** the three files are now decoded far enough to name every piece's material and visibility. They still do not let us derive a **reliable** lane width or axis offset. Material classes are not lane boundaries. The package keeps `lane_position: unavailable`, `width: null`. Do not use 4.5 as a default.
 
+## Later use as a cross-check (lane centres)
+
+Schema 1.2 of the map package exports estimated lane centres that come from prefab lane slots ([lane model](scs-lane-model.md#lane-centres)). Templates are used only to check them. That check reads a cross-section differently from the study above: for one-way roads it starts at `min x + shoulder_space_left`, not at x = 0, which the study's formula assumed. This is a likely reason for part of the values other than 4.5 there; it was not re-measured. The check also supports "+x is right of the road" (RT3) for the templates it can interpret, as a consistency of game data, not as an in-game measurement. The package still exports no lane width.
+
 ## Next steps that could change the answer
 
 1. Find a reference that fixes x = 0, the right-hand direction, `road_offset` and the lane indices for a few templates: an official statement, or an independent measurement of a road in the game compared with its template. Only that can turn a derived value into a confirmed one.
